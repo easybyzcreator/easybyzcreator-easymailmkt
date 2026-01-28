@@ -1,0 +1,24 @@
+
+{
+  "name": "EASY MAILMKT",
+  "short_name": "EasyMail",
+  "description": "Crie modelos de email marketing profissionais com ajuda de IA.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0A1E29",
+  "theme_color": "#00E6A8",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "https://i.ibb.co/gLmX13qF/patitour-2026-01-28-T100659-889.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "https://i.ibb.co/gLmX13qF/patitour-2026-01-28-T100659-889.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    }
+  ]
+}
