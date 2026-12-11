@@ -24,6 +24,7 @@ export interface EmailBlock {
   id: string;
   type: BlockType;
   title?: string;
+  subtitle?: string;
   content?: string;
   url?: string;
   altText?: string;
@@ -33,11 +34,15 @@ export interface EmailBlock {
   buttonText?: string;
   fontSize?: string;
   fontColor?: string;
+  titleFontSize?: string;
+  titleColor?: string;
   fontFamily?: string;
   textAlign?: 'left' | 'center' | 'right';
   items?: string[];
   imagePosition?: 'left' | 'right' | 'top' | 'bottom';
   aspectRatio?: '1:1' | '16:9' | '4:3';
+  imageMaxHeight?: number;
+  imageCropPosition?: 'top' | 'center' | 'bottom';
   // Card colorido, destaque, selo, recorte PNG/GIF e grade
   bgColor?: string;
   borderColor?: string;
@@ -76,6 +81,7 @@ export interface BrandSettings {
   headerType: 'logo' | 'banner' | 'bannerGif';
   bannerUrl?: string;
   bannerGifUrl?: string;
+  bannerRounded?: boolean;
   primaryColor: string;
   secondaryColor: string;
   fontFamily: string;

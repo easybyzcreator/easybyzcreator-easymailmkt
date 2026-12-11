@@ -117,3 +117,80 @@ export const processMediaFile = (file: File): Promise<{ dataUrl: string; warning
     reader.readAsDataURL(file);
   });
 };
+
+/**
+ * Recorta uma imagem estática para a proporção exata de largura (260px no e-mail, 2x retina = 520px)
+ * e altura desejada, mantendo Topo, Centro ou Base — garantindo compatibilidade total com Gmail/Outlook.
+ */
+export const cropImageToHeight = (
+  src: string,
+  displayHeightPx: number,
+  cropPosition: 'top' | 'center' | 'bottom' = 'center',
+  displayWidthPx = 260
+): Promise<string> => {
+  return new Promise((resolve, reject) => {
+    if (!src) {
+      reject(new Error('Nenhuma imagem selecionada.'));
+      return;
+    }
+    if (src.startsWith('data:image/gif') || /\.gif(\?|$)/i.test(src)) {
+      reject(new Error('GIF animado não pode ser recortado definitivamente sem perder a animação; o ajuste visual de altura já está ativo.'));
+      return;
+    }
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const targetAspect = displayWidthPx / Math.max(60, displayHeightPx);
+      const srcAspect = img.width / img.height;
+
+      // Só precisa cortar verticalmente se a imagem for mais alta que o alvo; se for mais larga, mantém proporcional ou ajusta
+      let sx = 0;
+      let sy = 0;
+      let sWidth = img.width;
+      let sHeight = img.height;
+
+      if (srcAspect < targetAspect) {
+        // Imagem mais alta (retrato): corta topo/base
+        sHeight = Math.round(img.width / targetAspect);
+        if (cropPosition === 'top') {
+          sy = 0;
+        } else if (cropPosition === 'bottom') {
+          sy = Math.max(0, img.height - sHeight);
+        } else {
+          sy = Math.max(0, Math.round((img.height - sHeight) / 2));
+        }
+      } else {
+        // Imagem mais larga: corta laterais centralizadas
+        sWidth = Math.round(img.height * targetAspect);
+        sx = Math.max(0, Math.round((img.width - sWidth) / 2));
+      }
+
+      const outW = Math.min(sWidth, displayWidthPx * 2);
+      const outH = Math.round(outW / targetAspect);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        reject(new Error('Não foi possível iniciar o recorte.'));
+        return;
+      }
+
+      try {
+        ctx.drawImage(img, sx, sy, sWidth, sHeight, 0, 0, outW, outH);
+        const isPng = src.startsWith('data:image/png') || /\.png(\?|$)/i.test(src);
+        const cropped = isPng
+          ? canvas.toDataURL('image/png')
+          : canvas.toDataURL('image/jpeg', 0.88);
+        resolve(cropped);
+      } catch {
+        reject(new Error('Esse link externo bloqueia recorte direto por segurança do servidor. O ajuste visual de altura continua ativo no preview!'));
+      }
+    };
+    img.onerror = () => reject(new Error('Não foi possível carregar a imagem para recorte (verifique se o link permite acesso).'));
+    img.src = src;
+  });
+};
+

@@ -27,6 +27,7 @@ const DEFAULT_BRAND: BrandSettings = {
   headerType: 'logo',
   bannerUrl: '',
   bannerGifUrl: '',
+  bannerRounded: true,
   primaryColor: '#00E6A8',
   secondaryColor: '#00CFFF',
   fontFamily: 'Plus Jakarta Sans',
@@ -65,15 +66,24 @@ const App: React.FC = () => {
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [isGalleryOpen, setIsGalleryOpen] = useState(false);
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
+  const [saveAsCopyMode, setSaveAsCopyMode] = useState(false);
   const [saveNameInput, setSaveNameInput] = useState('');
   const [saveStatusInput, setSaveStatusInput] = useState<TemplateStatus>('draft');
   const [saveClientInput, setSaveClientInput] = useState('default');
+
+  const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
+  const [editingTemplateName, setEditingTemplateName] = useState('');
+  const [editingTemplateClientId, setEditingTemplateClientId] = useState('default');
+  const [confirmDeleteTemplateId, setConfirmDeleteTemplateId] = useState<string | null>(null);
+  const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const skipNextAutoSaveRef = useRef(true);
 
   const [galleryStatusFilter, setGalleryStatusFilter] = useState<'all' | TemplateStatus>('all');
   const [galleryClientFilter, setGalleryClientFilter] = useState<string>('all');
   const [gallerySearch, setGallerySearch] = useState('');
 
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
+  const [mobilePane, setMobilePane] = useState<'editor' | 'preview'>('editor');
   const [editorTab, setEditorTab] = useState<'blocks' | 'brand'>('blocks');
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const previewShellRef = useRef<string | null>(null);
@@ -172,6 +182,7 @@ const App: React.FC = () => {
           status: t.status === 'ready' ? 'ready' : 'draft',
           updatedAt: t.updatedAt || t.createdAt || Date.now()
         }));
+        skipNextAutoSaveRef.current = true;
         setState(prev => ({
           ...prev,
           ...saved,
@@ -223,44 +234,72 @@ const App: React.FC = () => {
     return () => clearTimeout(timer);
   }, [state.brands, state.activeBrandId, state.social, isLoadingDB, isAuthorized, cloudReady]);
 
-  // Auto-save do rascunho/modelo aberto no momento
+  const latestStateRef = useRef(state);
   useEffect(() => {
-    if (isLoadingDB || !state.activeTemplateId) return;
+    latestStateRef.current = state;
+  }, [state]);
 
+  // Auto-save contínuo enquanto cria/edita (cria rascunho automático se ainda não houver um ID salvo)
+  useEffect(() => {
+    if (isLoadingDB) return;
+    if (skipNextAutoSaveRef.current) {
+      skipNextAutoSaveRef.current = false;
+      return;
+    }
+
+    setAutoSaveStatus('saving');
     const timer = setTimeout(() => {
+      const current = latestStateRef.current;
       const now = Date.now();
-      let updatedTemplate: SavedTemplate | null = null;
+      const existing = current.activeTemplateId
+        ? current.savedTemplates.find(t => t.id === current.activeTemplateId)
+        : undefined;
+
+      const templateId = existing
+        ? existing.id
+        : current.activeTemplateId || 'tpl_' + Math.random().toString(36).slice(2, 11);
+
+      const autoName =
+        current.activeTemplateName &&
+        current.activeTemplateName !== 'Sem título' &&
+        current.activeTemplateName !== 'Novo Rascunho'
+          ? current.activeTemplateName
+          : existing?.name || current.subject?.trim() || 'Rascunho automático';
+
+      const savedDraft: SavedTemplate = {
+        id: templateId,
+        name: autoName,
+        clientId: current.activeBrandId,
+        status: current.activeTemplateStatus || 'draft',
+        createdAt: existing?.createdAt || now,
+        updatedAt: now,
+        subject: current.subject,
+        blocks: [...current.blocks],
+        templateBgColor: current.templateBgColor
+      };
 
       setState(prev => {
-        if (!prev.activeTemplateId) return prev;
-        const exists = prev.savedTemplates.some(t => t.id === prev.activeTemplateId);
-        if (!exists) return prev;
-
-        const nextTemplates = prev.savedTemplates.map(t => {
-          if (t.id !== prev.activeTemplateId) return t;
-          updatedTemplate = {
-            ...t,
-            name: prev.activeTemplateName || t.name,
-            clientId: prev.activeBrandId,
-            status: prev.activeTemplateStatus,
-            subject: prev.subject,
-            blocks: prev.blocks,
-            templateBgColor: prev.templateBgColor,
-            updatedAt: now
-          };
-          return updatedTemplate;
-        });
-
-        return { ...prev, savedTemplates: nextTemplates };
+        const hasMatch = prev.savedTemplates.some(t => t.id === templateId);
+        return {
+          ...prev,
+          activeTemplateId: templateId,
+          activeTemplateName: autoName,
+          activeTemplateStatus: savedDraft.status,
+          savedTemplates: hasMatch
+            ? prev.savedTemplates.map(t => (t.id === templateId ? savedDraft : t))
+            : [savedDraft, ...prev.savedTemplates]
+        };
       });
 
-      if (cloudReady && updatedTemplate) {
-        upsertTemplateToCloud(updatedTemplate, cloudTemplateIdsRef.current).catch(() => {});
+      setAutoSaveStatus('saved');
+
+      if (cloudReady) {
+        upsertTemplateToCloud(savedDraft, cloudTemplateIdsRef.current).catch(() => {});
       }
-    }, 1500);
+    }, 1200);
 
     return () => clearTimeout(timer);
-  }, [state.blocks, state.subject, state.templateBgColor, state.activeBrandId, state.activeTemplateName, state.activeTemplateStatus, state.activeTemplateId, isLoadingDB, cloudReady]);
+  }, [state.blocks, state.subject, state.templateBgColor, state.activeBrandId, state.activeTemplateName, state.activeTemplateStatus, isLoadingDB]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -375,24 +414,31 @@ const App: React.FC = () => {
   };
 
   const handleNewTemplate = () => {
-    if (window.confirm('Iniciar um novo rascunho? (Seus modelos e rascunhos salvos não serão apagados)')) {
-      setState(prev => ({
-        ...prev,
-        activeTemplateId: null,
-        activeTemplateName: 'Novo Rascunho',
-        activeTemplateStatus: 'draft',
-        blocks: INITIAL_BLOCKS,
-        subject: 'Nova Campanha'
-      }));
-      showToast('Novo rascunho iniciado.');
-    }
+    skipNextAutoSaveRef.current = true;
+    setAutoSaveStatus('idle');
+    setState(prev => ({
+      ...prev,
+      activeTemplateId: null,
+      activeTemplateName: 'Novo Rascunho',
+      activeTemplateStatus: 'draft',
+      blocks: INITIAL_BLOCKS,
+      subject: 'Nova Campanha'
+    }));
+    showToast('Novo rascunho em branco iniciado! Seu trabalho anterior segue salvo em Pastas.');
   };
 
-  const openSaveModal = (asCopy = false) => {
-    if (state.activeTemplateId && !asCopy) {
-      // Atualiza o modelo/rascunho aberto diretamente
+  const openSaveModal = (asCopy = false, preferredStatus?: TemplateStatus) => {
+    const targetStatus = preferredStatus || state.activeTemplateStatus || 'draft';
+    const hasCustomName =
+      Boolean(state.activeTemplateName?.trim()) &&
+      state.activeTemplateName !== 'Sem título' &&
+      state.activeTemplateName !== 'Novo Rascunho';
+
+    if (state.activeTemplateId && !asCopy && (hasCustomName || preferredStatus)) {
+      // Atualiza o modelo/rascunho aberto diretamente com o status escolhido
       const now = Date.now();
       let savedItem: SavedTemplate | null = null;
+      skipNextAutoSaveRef.current = true;
       setState(prev => {
         const nextTemplates = prev.savedTemplates.map(t => {
           if (t.id !== prev.activeTemplateId) return t;
@@ -400,7 +446,7 @@ const App: React.FC = () => {
             ...t,
             name: prev.activeTemplateName || t.name,
             clientId: prev.activeBrandId,
-            status: prev.activeTemplateStatus,
+            status: targetStatus,
             subject: prev.subject,
             blocks: [...prev.blocks],
             templateBgColor: prev.templateBgColor,
@@ -408,11 +454,22 @@ const App: React.FC = () => {
           };
           return savedItem;
         });
-        return { ...prev, savedTemplates: nextTemplates };
+        return {
+          ...prev,
+          activeTemplateStatus: targetStatus,
+          savedTemplates: nextTemplates
+        };
       });
+      setAutoSaveStatus('saved');
+
+      const okMsg =
+        targetStatus === 'ready'
+          ? 'Modelo finalizado e salvo na pasta!'
+          : 'Rascunho salvo na pasta!';
+
       if (cloudReady && savedItem) {
         upsertTemplateToCloud(savedItem, cloudTemplateIdsRef.current)
-          .then(() => showToast('Salvo na pasta e sincronizado no Firebase!'))
+          .then(() => showToast(`${okMsg} (Sincronizado no Firebase)`))
           .catch(err => {
             if (String(err?.message).includes('PAYLOAD_TOO_LARGE')) {
               showToast('Salvo localmente! (Imagens muito pesadas para a nuvem — use URL para GIFs grandes)', 'warn');
@@ -421,13 +478,16 @@ const App: React.FC = () => {
             }
           });
       } else {
-        showToast('Alterações salvas!');
+        showToast(okMsg);
       }
       return;
     }
 
-    setSaveNameInput(state.activeTemplateName && state.activeTemplateName !== 'Sem título' ? state.activeTemplateName : state.subject || 'Campanha');
-    setSaveStatusInput(state.activeTemplateStatus || 'draft');
+    setSaveAsCopyMode(asCopy);
+    setSaveNameInput(
+      hasCustomName ? state.activeTemplateName : (state.subject || 'Campanha')
+    );
+    setSaveStatusInput(targetStatus);
     setSaveClientInput(state.activeBrandId);
     setIsSaveModalOpen(true);
   };
@@ -438,13 +498,21 @@ const App: React.FC = () => {
     if (!cleanName) return;
 
     const now = Date.now();
-    const newId = 'tpl_' + Math.random().toString(36).slice(2, 11);
-    const newSaved: SavedTemplate = {
-      id: newId,
+    const shouldUpdateExisting = !saveAsCopyMode && Boolean(state.activeTemplateId);
+    const templateId = shouldUpdateExisting && state.activeTemplateId
+      ? state.activeTemplateId
+      : 'tpl_' + Math.random().toString(36).slice(2, 11);
+
+    const existingItem = shouldUpdateExisting
+      ? state.savedTemplates.find(t => t.id === templateId)
+      : undefined;
+
+    const savedTemplate: SavedTemplate = {
+      id: templateId,
       name: cleanName,
       clientId: saveClientInput,
       status: saveStatusInput,
-      createdAt: now,
+      createdAt: existingItem?.createdAt || now,
       updatedAt: now,
       subject: state.subject,
       blocks: [...state.blocks],
@@ -453,25 +521,30 @@ const App: React.FC = () => {
 
     const targetBrand = state.brands.find(b => b.id === saveClientInput) || state.brands[0];
 
+    skipNextAutoSaveRef.current = true;
     setState(prev => ({
       ...prev,
       activeBrandId: saveClientInput,
-      activeTemplateId: newId,
+      activeTemplateId: templateId,
       activeTemplateName: cleanName,
       activeTemplateStatus: saveStatusInput,
       social: targetBrand?.social || prev.social,
-      savedTemplates: [newSaved, ...prev.savedTemplates]
+      savedTemplates: existingItem
+        ? prev.savedTemplates.map(t => (t.id === templateId ? savedTemplate : t))
+        : [savedTemplate, ...prev.savedTemplates]
     }));
 
+    setAutoSaveStatus('saved');
     setIsSaveModalOpen(false);
+    setSaveAsCopyMode(false);
 
     if (cloudReady) {
       try {
         if (targetBrand) {
           await upsertBrandToCloud({ ...targetBrand, social: state.social }, cloudBrandIdsRef.current);
         }
-        await upsertTemplateToCloud(newSaved, cloudTemplateIdsRef.current);
-        showToast(`${saveStatusInput === 'draft' ? 'Rascunho' : 'Modelo'} salvo na pasta "${targetBrand?.name}"!`);
+        await upsertTemplateToCloud(savedTemplate, cloudTemplateIdsRef.current);
+        showToast(`${saveStatusInput === 'draft' ? 'Rascunho' : 'Modelo finalizado'} salvo em "${targetBrand?.name}"!`);
       } catch (err: any) {
         if (String(err?.message).includes('PAYLOAD_TOO_LARGE')) {
           showToast('Salvo no aparelho! (Arquivo excede 900KB do Firestore — prefira URL para GIFs grandes)', 'warn');
@@ -480,12 +553,14 @@ const App: React.FC = () => {
         }
       }
     } else {
-      showToast(`${saveStatusInput === 'draft' ? 'Rascunho' : 'Modelo'} salvo localmente!`);
+      showToast(`${saveStatusInput === 'draft' ? 'Rascunho' : 'Modelo finalizado'} salvo localmente!`);
     }
   };
 
   const handleLoadTemplate = (template: SavedTemplate) => {
     const clientBrand = state.brands.find(b => b.id === template.clientId);
+    skipNextAutoSaveRef.current = true;
+    setAutoSaveStatus('saved');
     setState(prev => ({
       ...prev,
       activeBrandId: clientBrand ? clientBrand.id : prev.activeBrandId,
@@ -505,6 +580,7 @@ const App: React.FC = () => {
     e.stopPropagation();
     const nextStatus: TemplateStatus = template.status === 'ready' ? 'draft' : 'ready';
     const updated: SavedTemplate = { ...template, status: nextStatus, updatedAt: Date.now() };
+    skipNextAutoSaveRef.current = true;
     setState(prev => ({
       ...prev,
       activeTemplateStatus: prev.activeTemplateId === template.id ? nextStatus : prev.activeTemplateStatus,
@@ -515,14 +591,43 @@ const App: React.FC = () => {
     }
   };
 
-  const handleDeleteSavedTemplate = async (id: string, e: React.MouseEvent) => {
+  const handleSaveTemplateMeta = async (e: React.FormEvent, template: SavedTemplate) => {
+    e.preventDefault();
     e.stopPropagation();
-    if (!window.confirm('Tem certeza que deseja excluir este modelo permanentemente?')) return;
+    const cleanName = editingTemplateName.trim() || template.name;
+    const nextClientId = editingTemplateClientId || template.clientId;
+    const updated: SavedTemplate = {
+      ...template,
+      name: cleanName,
+      clientId: nextClientId,
+      updatedAt: Date.now()
+    };
+
+    const movedBrand = state.brands.find(b => b.id === nextClientId);
+
+    skipNextAutoSaveRef.current = true;
+    setState(prev => ({
+      ...prev,
+      activeTemplateName: prev.activeTemplateId === template.id ? cleanName : prev.activeTemplateName,
+      activeBrandId: prev.activeTemplateId === template.id && movedBrand ? movedBrand.id : prev.activeBrandId,
+      social: prev.activeTemplateId === template.id && movedBrand?.social ? movedBrand.social : prev.social,
+      savedTemplates: prev.savedTemplates.map(t => (t.id === template.id ? updated : t))
+    }));
+
+    setEditingTemplateId(null);
+    if (cloudReady) {
+      upsertTemplateToCloud(updated, cloudTemplateIdsRef.current).catch(() => {});
+    }
+    showToast(`Arquivo atualizado para "${cleanName}"!`);
+  };
+
+  const handleDeleteSavedTemplate = async (id: string) => {
     setState(prev => ({
       ...prev,
       activeTemplateId: prev.activeTemplateId === id ? null : prev.activeTemplateId,
       savedTemplates: prev.savedTemplates.filter(t => t.id !== id)
     }));
+    setConfirmDeleteTemplateId(null);
     if (cloudReady) {
       deleteTemplateFromCloud(id).catch(() => {});
     }
@@ -590,6 +695,7 @@ const App: React.FC = () => {
         logoWidth: 160,
         bannerUrl: '',
         bannerGifUrl: '',
+        bannerRounded: true,
         social: emptySocial
       };
       setState(prev => ({
@@ -821,19 +927,21 @@ const App: React.FC = () => {
       )}
 
       {/* Header limpo com filtros de Pasta + Rascunhos + Ações */}
-      <header className="sticky top-0 z-50 bg-brand-bg/95 backdrop-blur-md border-b border-white/10 py-3 px-4 md:px-6 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <img src="https://raw.githubusercontent.com/easybyzcreator/imagens/51484184e88200f6a6c17ba6fe2b1e5df24f25ba/logo%20easy%20byz%20-%20fundo%20transparente.png" alt="Logo" className="w-10 h-10 object-contain" />
-          <span className="text-lg font-extrabold tracking-tight uppercase whitespace-nowrap">
-            EASY <span className="bg-gradient-to-r from-brand-green to-brand-blue bg-clip-text text-transparent italic pr-1">MAILMKT</span>
-          </span>
+      <header className="relative lg:sticky lg:top-0 z-50 bg-brand-bg/95 backdrop-blur-md border-b border-white/10 py-2.5 px-3 md:px-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img src="https://raw.githubusercontent.com/easybyzcreator/imagens/51484184e88200f6a6c17ba6fe2b1e5df24f25ba/logo%20easy%20byz%20-%20fundo%20transparente.png" alt="Logo" className="w-8 h-8 sm:w-10 sm:h-10 object-contain flex-shrink-0" />
+            <span className="text-base sm:text-lg font-extrabold tracking-tight uppercase whitespace-nowrap">
+              EASY <span className="bg-gradient-to-r from-brand-green to-brand-blue bg-clip-text text-transparent italic pr-1">MAILMKT</span>
+            </span>
+          </div>
 
-          <div className="hidden md:flex items-center gap-2 ml-3 pl-3 border-l border-white/10">
-            <span className="text-[11px] text-gray-400">Pasta:</span>
+          <div className="flex items-center gap-1.5 lg:ml-3 lg:pl-3 lg:border-l border-white/10 min-w-0">
+            <span className="text-[11px] text-gray-400 hidden sm:inline">Pasta:</span>
             <select
               value={state.activeBrandId}
               onChange={e => handleQuickSwitchClient(e.target.value)}
-              className="bg-[#0D2330] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white outline-none focus:border-brand-blue max-w-[170px]"
+              className="bg-[#0D2330] border border-white/15 rounded-lg px-2 py-1.5 text-xs font-semibold text-white outline-none focus:border-brand-blue max-w-[140px] sm:max-w-[170px] truncate"
             >
               {state.brands.map(b => (
                 <option key={b.id} value={b.id}>{b.name.trim() || 'Cliente sem nome'}</option>
@@ -842,7 +950,7 @@ const App: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto pb-1 lg:pb-0 lg:flex-wrap custom-scrollbar">
           <button
             onClick={handleNewTemplate}
             className="px-3 py-2 rounded-xl text-xs font-bold text-brand-green hover:bg-brand-green/10 transition-colors border border-brand-green/25 whitespace-nowrap"
@@ -873,10 +981,19 @@ const App: React.FC = () => {
           </button>
 
           <button
-            onClick={() => openSaveModal(false)}
-            className="px-3 py-2 rounded-xl text-xs font-bold text-white bg-white/10 hover:bg-white/15 transition-colors border border-white/15 whitespace-nowrap"
+            onClick={() => openSaveModal(false, 'draft')}
+            className="px-3 py-2 rounded-xl text-xs font-bold text-amber-200 bg-amber-400/10 hover:bg-amber-400/20 transition-colors border border-amber-400/25 whitespace-nowrap"
+            title="Salvar alterações como Rascunho"
           >
-            {state.activeTemplateId ? 'Salvar' : 'Salvar Modelo'}
+            Salvar Rascunho
+          </button>
+
+          <button
+            onClick={() => openSaveModal(false, 'ready')}
+            className="px-3 py-2 rounded-xl text-xs font-bold text-black bg-brand-green hover:bg-white transition-colors whitespace-nowrap"
+            title="Marcar como Finalizado e salvar na pasta"
+          >
+            Finalizar
           </button>
 
           {state.activeTemplateId && (
@@ -1114,46 +1231,152 @@ const App: React.FC = () => {
                 filteredTemplates.map(template => {
                   const clientName = state.brands.find(b => b.id === template.clientId)?.name || 'Minha Marca';
                   const isDraft = (template.status || 'draft') === 'draft';
+                  const isEditingThis = editingTemplateId === template.id;
+                  const isConfirmingDelete = confirmDeleteTemplateId === template.id;
+
                   return (
                     <div
                       key={template.id}
-                      onClick={() => handleLoadTemplate(template)}
-                      className="group bg-white/[0.04] border border-white/10 p-4 rounded-2xl hover:border-brand-blue/40 hover:bg-white/[0.07] transition-all cursor-pointer flex items-center justify-between gap-4"
+                      onClick={() => {
+                        if (!isEditingThis && !isConfirmingDelete) {
+                          handleLoadTemplate(template);
+                        }
+                      }}
+                      className="group bg-white/[0.04] border border-white/10 p-4 rounded-2xl hover:border-brand-blue/40 hover:bg-white/[0.07] transition-all cursor-pointer space-y-3"
                     >
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-2">
-                          <h4 className="font-bold text-sm text-white group-hover:text-brand-blue transition-colors truncate">
-                            {template.name}
-                          </h4>
-                          <span className={`text-[11px] font-bold ${isDraft ? 'text-amber-300' : 'text-brand-green'}`}>
-                            {isDraft ? 'Rascunho' : 'Finalizado'}
-                          </span>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-2">
+                            <h4 className="font-bold text-sm text-white group-hover:text-brand-blue transition-colors truncate">
+                              {template.name}
+                            </h4>
+                            <span className={`text-[11px] font-bold flex-shrink-0 ${isDraft ? 'text-amber-300' : 'text-brand-green'}`}>
+                              {isDraft ? 'Rascunho' : 'Finalizado'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400 tabular-nums">
+                            <span>{clientName}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{new Date(template.updatedAt || template.createdAt).toLocaleDateString('pt-BR')}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="truncate max-w-[210px] sm:max-w-[240px]">{template.subject}</span>
+                          </div>
                         </div>
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400 tabular-nums">
-                          <span>{clientName}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{new Date(template.updatedAt || template.createdAt).toLocaleDateString('pt-BR')}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="truncate max-w-[240px]">{template.subject}</span>
+
+                        <div className="flex items-center justify-end gap-1.5 flex-shrink-0" onClick={e => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isEditingThis) {
+                                setEditingTemplateId(null);
+                              } else {
+                                setConfirmDeleteTemplateId(null);
+                                setEditingTemplateId(template.id);
+                                setEditingTemplateName(template.name);
+                                setEditingTemplateClientId(template.clientId || state.activeBrandId);
+                              }
+                            }}
+                            className={`p-2 rounded-xl transition-colors ${isEditingThis ? 'bg-brand-blue text-black' : 'text-gray-400 hover:text-white hover:bg-white/10'}`}
+                            title="Editar nome ou trocar pasta do cliente"
+                          >
+                            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={e => handleToggleTemplateStatusInGallery(template, e)}
+                            className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white/5 hover:bg-white/15 text-gray-300 border border-white/10"
+                            title="Alternar entre Rascunho e Finalizado"
+                          >
+                            {isDraft ? 'Marcar Pronto' : 'Mover p/ Rascunho'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingTemplateId(null);
+                              setConfirmDeleteTemplateId(isConfirmingDelete ? null : template.id);
+                            }}
+                            className="p-2 text-gray-500 hover:text-red-400 hover:bg-red-500/10 rounded-xl transition-colors"
+                            title="Excluir"
+                          >
+                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                          </button>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 flex-shrink-0">
-                        <button
-                          onClick={e => handleToggleTemplateStatusInGallery(template, e)}
-                          className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white/5 hover:bg-white/15 text-gray-300 border border-white/10"
-                          title="Alternar entre Rascunho e Finalizado"
+                      {isEditingThis && (
+                        <form
+                          onSubmit={e => handleSaveTemplateMeta(e, template)}
+                          onClick={e => e.stopPropagation()}
+                          className="p-3 rounded-xl bg-brand-bg border border-brand-blue/35 grid grid-cols-1 sm:grid-cols-12 gap-2 items-end"
                         >
-                          {isDraft ? 'Marcar Pronto' : 'Mover p/ Rascunho'}
-                        </button>
-                        <button
-                          onClick={e => handleDeleteSavedTemplate(template.id, e)}
-                          className="p-2 text-gray-500 hover:text-red-400 hover:bg-red-500/10 rounded-xl transition-colors"
-                          title="Excluir"
+                          <div className="sm:col-span-5">
+                            <label className="text-[10px] text-gray-400 block mb-1">Nome do Arquivo</label>
+                            <input
+                              type="text"
+                              autoFocus
+                              required
+                              value={editingTemplateName}
+                              onChange={e => setEditingTemplateName(e.target.value)}
+                              className="w-full bg-[#0D2330] border border-white/15 px-2.5 py-1.5 rounded-lg text-xs text-white outline-none focus:border-brand-blue"
+                              placeholder="Nome da campanha"
+                            />
+                          </div>
+                          <div className="sm:col-span-4">
+                            <label className="text-[10px] text-gray-400 block mb-1">Pasta do Cliente</label>
+                            <select
+                              value={editingTemplateClientId}
+                              onChange={e => setEditingTemplateClientId(e.target.value)}
+                              className="w-full bg-[#0D2330] border border-white/15 px-2.5 py-1.5 rounded-lg text-xs text-white outline-none focus:border-brand-blue"
+                            >
+                              {state.brands.map(b => (
+                                <option key={b.id} value={b.id}>{b.name.trim() || 'Cliente sem nome'}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="sm:col-span-3 flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditingTemplateId(null)}
+                              className="px-2.5 py-1.5 rounded-lg text-[11px] text-gray-400 hover:text-white hover:bg-white/10"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="submit"
+                              className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-brand-green text-black hover:bg-white transition-colors"
+                            >
+                              Salvar
+                            </button>
+                          </div>
+                        </form>
+                      )}
+
+                      {isConfirmingDelete && (
+                        <div
+                          onClick={e => e.stopPropagation()}
+                          className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 flex items-center justify-between gap-2 text-xs"
                         >
-                          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
-                        </button>
-                      </div>
+                          <span className="text-red-200">Excluir "{template.name}" permanentemente?</span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteTemplateId(null)}
+                              className="px-2.5 py-1 rounded-lg bg-white/10 text-gray-200 hover:bg-white/20"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSavedTemplate(template.id)}
+                              className="px-2.5 py-1 rounded-lg bg-red-500 text-white font-bold hover:bg-red-600"
+                            >
+                              Excluir
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })
@@ -1205,9 +1428,37 @@ const App: React.FC = () => {
         </div>
       )}
 
+      {/* Alternador Mobile rápido: Editor vs Preview */}
+      <div className="lg:hidden sticky top-0 z-40 bg-brand-bg/95 backdrop-blur-md border-b border-white/10 px-3 py-2">
+        <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#0D2330] rounded-xl border border-white/10">
+          <button
+            type="button"
+            onClick={() => setMobilePane('editor')}
+            className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors ${
+              mobilePane === 'editor' ? 'bg-brand-green text-black' : 'text-gray-300 hover:text-white'
+            }`}
+          >
+            Editar ({state.blocks.length} blocos)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMobilePane('preview');
+              setPreviewDevice('mobile');
+              setTimeout(() => pushPreviewUpdate(), 60);
+            }}
+            className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors ${
+              mobilePane === 'preview' ? 'bg-brand-blue text-black' : 'text-gray-300 hover:text-white'
+            }`}
+          >
+            Visualizar Preview
+          </button>
+        </div>
+      </div>
+
       {/* Workspace principal: Editor à esquerda + Preview à direita */}
       <main className="flex-grow grid grid-cols-1 lg:grid-cols-12 overflow-x-hidden">
-        <div className="lg:col-span-5 xl:col-span-4 p-4 md:p-5 overflow-y-auto custom-scrollbar border-b lg:border-b-0 lg:border-r border-white/10 lg:h-[calc(100vh-68px)]">
+        <div className={`${mobilePane === 'editor' ? 'block' : 'hidden'} lg:block lg:col-span-5 xl:col-span-4 p-3 sm:p-4 md:p-5 overflow-y-auto custom-scrollbar lg:border-r border-white/10 lg:h-[calc(100vh-68px)]`}>
           <Editor
             state={state}
             setState={setState}
@@ -1222,37 +1473,50 @@ const App: React.FC = () => {
           />
         </div>
 
-        <div className="lg:col-span-7 xl:col-span-8 bg-black/15 p-4 md:p-6 flex flex-col items-center overflow-hidden min-h-[640px] lg:h-[calc(100vh-68px)]">
+        <div className={`${mobilePane === 'preview' ? 'flex' : 'hidden'} lg:flex lg:col-span-7 xl:col-span-8 bg-black/15 p-3 sm:p-4 md:p-6 flex-col items-center overflow-hidden min-h-[72vh] lg:min-h-0 lg:h-[calc(100vh-68px)]`}>
           <div className="w-full max-w-3xl flex flex-col flex-1 min-h-0 space-y-3">
             {/* Barra do Documento Ativo + Controles de Preview */}
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0D2330] border border-white/10 px-3.5 py-2.5 rounded-2xl flex-shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 bg-[#0D2330] border border-white/10 px-3 py-2.5 rounded-2xl flex-shrink-0">
+              <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
                 <input
                   type="text"
                   value={state.activeTemplateName}
                   onChange={e => setState(p => ({ ...p, activeTemplateName: e.target.value }))}
-                  className="bg-transparent border-b border-transparent focus:border-brand-green text-sm font-bold text-white outline-none min-w-[120px] max-w-[220px] truncate"
-                  title="Clique para renomear o rascunho atual"
+                  className="bg-black/20 border border-white/10 focus:border-brand-green rounded-lg px-2.5 py-1 text-xs sm:text-sm font-bold text-white outline-none w-full sm:w-auto sm:min-w-[140px] sm:max-w-[220px] truncate"
+                  title="Clique para editar o nome do arquivo atual"
                 />
-                <button
-                  onClick={() =>
-                    setState(p => ({
-                      ...p,
-                      activeTemplateStatus: p.activeTemplateStatus === 'ready' ? 'draft' : 'ready'
-                    }))
-                  }
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap ${
-                    state.activeTemplateStatus === 'ready'
-                      ? 'bg-brand-green/20 text-brand-green border border-brand-green/30'
-                      : 'bg-amber-400/15 text-amber-300 border border-amber-400/30'
-                  }`}
-                  title="Clique para alternar entre Rascunho e Finalizado"
-                >
-                  {state.activeTemplateStatus === 'ready' ? 'Finalizado' : 'Rascunho'}
-                </button>
+                <div className="flex bg-brand-bg p-0.5 rounded-lg border border-white/10 flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openSaveModal(false, 'draft')}
+                    className={`px-2 py-0.5 rounded text-[11px] font-bold transition-colors ${
+                      state.activeTemplateStatus === 'draft'
+                        ? 'bg-amber-400 text-black'
+                        : 'text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    Rascunho
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openSaveModal(false, 'ready')}
+                    className={`px-2 py-0.5 rounded text-[11px] font-bold transition-colors ${
+                      state.activeTemplateStatus === 'ready'
+                        ? 'bg-brand-green text-black'
+                        : 'text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    Finalizado
+                  </button>
+                </div>
+                {autoSaveStatus !== 'idle' && (
+                  <span className="text-[11px] text-gray-400 whitespace-nowrap">
+                    {autoSaveStatus === 'saving' ? 'Salvando...' : 'Salvo auto'}
+                  </span>
+                )}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 ml-auto">
                 <div className="flex items-center gap-1 p-1 bg-brand-bg rounded-xl border border-white/10">
                   <button
                     onClick={() => setPreviewDevice('desktop')}
@@ -1282,13 +1546,13 @@ const App: React.FC = () => {
             </div>
 
             {/* Iframe Preview */}
-            <div className={`mx-auto flex-1 min-h-[420px] lg:min-h-0 transition-all duration-300 rounded-2xl border border-white/10 overflow-hidden shadow-2xl bg-white relative ${previewDevice === 'mobile' ? 'max-w-[375px] w-full' : 'w-full'}`}>
+            <div className={`mx-auto flex-1 min-h-[58vh] lg:min-h-0 transition-all duration-300 rounded-2xl border border-white/10 overflow-hidden shadow-2xl bg-white relative ${previewDevice === 'mobile' ? 'max-w-[375px] w-full' : 'w-full'}`}>
               <iframe
                 ref={iframeRef}
                 title="Preview do E-mail"
                 srcDoc={previewShellRef.current}
                 onLoad={pushPreviewUpdate}
-                className={`w-full h-full border-none transition-all duration-300 ${state.previewMode === 'dark' ? 'invert hue-rotate-180' : ''}`}
+                className={`w-full h-full min-h-[58vh] lg:min-h-0 border-none transition-all duration-300 ${state.previewMode === 'dark' ? 'invert hue-rotate-180' : ''}`}
               />
             </div>
 
@@ -1303,6 +1567,20 @@ const App: React.FC = () => {
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditorTab('blocks');
+                        setMobilePane('editor');
+                        setTimeout(() => {
+                          const el = document.getElementById(`editor-block-${selectedBlock.id}`);
+                          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        }, 60);
+                      }}
+                      className="lg:hidden px-3 py-1.5 rounded-xl text-xs font-bold bg-brand-green text-black hover:bg-white transition-colors"
+                    >
+                      Editar
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleSelectedBlockMove('up')}

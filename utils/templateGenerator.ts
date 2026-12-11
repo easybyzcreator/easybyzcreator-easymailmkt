@@ -24,21 +24,26 @@ export const generateEmailHtml = (state: AppState): string => {
       const blockStyle = `font-family: ${blockFont}; color: ${fontColor}; font-size: ${fontSize}px; text-align: ${textAlign}; line-height: 1.6; margin: 0;`;
 
       switch (block.type) {
-        case 'text':
+        case 'text': {
+          const titleColor = block.titleColor || brand.primaryColor;
+          const titleSize = block.titleFontSize || '22';
           return `
             <div id="block-${block.id}" style="padding: ${pTop}px 0 ${pBottom}px 0; text-align: ${textAlign}; font-family: ${blockFont};">
-              ${block.title ? `<h2 style="font-family: ${blockFont}; color: ${brand.primaryColor}; margin: 0 0 10px 0; font-size: 22px; text-align: ${textAlign}; line-height: 1.25;">${block.title}</h2>` : ''}
+              ${block.title ? `<h2 style="font-family: ${blockFont}; color: ${titleColor}; margin: 0 0 10px 0; font-size: ${titleSize}px; text-align: ${textAlign}; line-height: 1.25;">${block.title}</h2>` : ''}
               <p style="${blockStyle} white-space: pre-wrap;">${block.content || ''}</p>
             </div>
           `;
+        }
 
         case 'image': {
           const isHorizontal = block.aspectRatio === '16:9' || block.aspectRatio === '4:3';
           const imgRadius = block.imageCutout ? '0px' : '12px';
+          const captionSize = block.fontSize || '11';
+          const captionColor = block.fontColor || '#777777';
           return `
             <div id="block-${block.id}" style="padding: ${pTop}px 0 ${pBottom}px 0; text-align: center; font-family: ${blockFont};">
               ${block.url ? `<img src="${block.url}" width="520" alt="${block.altText || ''}" style="width: 100%; max-width: 100%; height: auto; border-radius: ${imgRadius}; display: block; margin: 0 auto; border: 0; ${isHorizontal ? 'aspect-ratio: ' + (block.aspectRatio?.replace(':', ' / ')) + ';' : ''}">` : ''}
-              ${block.caption ? `<div style="font-family: ${blockFont}; font-size: 11px; color: #777777; margin-top: 8px; text-align: center;">${block.caption}</div>` : ''}
+              ${block.caption ? `<div style="font-family: ${blockFont}; font-size: ${captionSize}px; color: ${captionColor}; margin-top: 8px; text-align: center;">${block.caption}</div>` : ''}
             </div>
           `;
         }
@@ -48,49 +53,69 @@ export const generateEmailHtml = (state: AppState): string => {
           const btnText = block.ctaTextColor || '#ffffff';
           return `
             <div id="block-${block.id}" style="padding: ${pTop}px 0 ${pBottom}px 0; text-align: ${textAlign}; font-family: ${blockFont};">
-              <a href="${block.url || '#'}" target="_blank" style="font-family: ${blockFont}; background-color: ${btnBg}; color: ${btnText}; padding: 15px 32px; text-decoration: none; font-weight: bold; border-radius: 8px; display: inline-block; font-size: ${fontSize}px;">
+              <a href="${block.url || '#'}" target="_blank" class="btn-cta" style="font-family: ${blockFont}; background-color: ${btnBg}; color: ${btnText}; padding: 15px 28px; text-decoration: none; font-weight: bold; border-radius: 8px; display: inline-block; max-width: 100%; box-sizing: border-box; font-size: ${fontSize}px;">
                 ${block.buttonText || 'Clique Aqui'}
               </a>
             </div>
           `;
         }
 
-        case 'list':
+        case 'list': {
+          const titleColor = block.titleColor || brand.primaryColor;
+          const titleSize = block.titleFontSize || '20';
+          const hasSubtitle = Boolean(block.subtitle && block.subtitle.trim() !== '');
           return `
             <div id="block-${block.id}" style="padding: ${pTop}px 0 ${pBottom}px 0; text-align: ${textAlign}; font-family: ${blockFont};">
-              ${block.title ? `<h2 style="font-family: ${blockFont}; color: ${brand.primaryColor}; margin: 0 0 15px 0; font-size: 20px; text-align: ${textAlign};">${block.title}</h2>` : ''}
+              ${block.title ? `<h2 style="font-family: ${blockFont}; color: ${titleColor}; margin: 0 0 ${hasSubtitle ? '8px' : '15px'} 0; font-size: ${titleSize}px; text-align: ${textAlign}; line-height: 1.25;">${block.title}</h2>` : ''}
+              ${hasSubtitle ? `<p style="font-family: ${blockFont}; color: ${fontColor}; font-size: ${fontSize}px; text-align: ${textAlign}; line-height: 1.5; margin: 0 0 14px 0; white-space: pre-wrap;">${block.subtitle}</p>` : ''}
               <ul style="padding: 0; margin: 0; list-style-type: none; ${blockStyle}">
                 ${(block.items || []).map((item, idx) => `
                   <li style="margin-bottom: 10px; text-align: ${textAlign}; font-family: ${blockFont};">
-                    <strong style="color: ${brand.primaryColor};">${idx + 1}.</strong> ${item}
+                    <strong style="color: ${titleColor};">${idx + 1}.</strong> ${item}
                   </li>
                 `).join('')}
               </ul>
             </div>
           `;
+        }
 
-        case 'quote':
+        case 'quote': {
+          const authorColor = block.titleColor || brand.primaryColor;
+          const authorSize = block.titleFontSize || '14';
           return `
             <div id="block-${block.id}" style="padding: ${pTop}px 0 ${pBottom}px 0; font-family: ${blockFont};">
-              <div style="text-align: center; border-left: 4px solid ${brand.primaryColor}; background-color: rgba(0,0,0,0.03); padding: 20px; border-radius: 0 12px 12px 0;">
+              <div style="text-align: center; border-left: 4px solid ${authorColor}; background-color: rgba(0,0,0,0.03); padding: 20px; border-radius: 0 12px 12px 0;">
                 <p style="font-family: ${blockFont}; font-size: ${fontSize || 18}px; font-style: italic; color: ${fontColor}; margin: 0; line-height: 1.4; text-align: center;">
                   "${block.content || ''}"
                 </p>
-                ${block.title ? `<p style="font-family: ${blockFont}; margin: 10px 0 0 0; font-weight: bold; font-size: 14px; color: ${brand.primaryColor}; text-align: center;">— ${block.title}</p>` : ''}
+                ${block.title ? `<p style="font-family: ${blockFont}; margin: 10px 0 0 0; font-weight: bold; font-size: ${authorSize}px; color: ${authorColor}; text-align: center;">— ${block.title}</p>` : ''}
               </div>
             </div>
           `;
+        }
 
         case 'imageText': {
           const isLeft = block.imagePosition !== 'right';
           const imgRadius = block.imageCutout ? '0px' : '10px';
-          const imgHtml = block.url
-            ? `<img src="${block.url}" width="260" alt="${block.altText || ''}" style="width: 100%; max-width: 260px; height: auto; border-radius: ${imgRadius}; display: block; margin: 0 auto; object-fit: cover; border: 0;">`
-            : `<div style="width: 100%; max-width: 260px; height: 160px; background: #eeeeee; border: 2px dashed #cccccc; border-radius: 10px; margin: 0 auto; display: flex; align-items: center; justify-content: center; color: #999999; font-size: 10px; font-family: sans-serif;">IMAGEM / GIF</div>`;
+          const titleColor = block.titleColor || brand.primaryColor;
+          const titleSize = block.titleFontSize || '18';
+          const maxH = block.imageMaxHeight && block.imageMaxHeight > 0 ? block.imageMaxHeight : 0;
+          const cropPos = block.imageCropPosition || 'center';
+          const imgStyle = maxH > 0
+            ? `width: 100%; max-width: 260px; height: ${maxH}px; border-radius: ${imgRadius}; display: block; margin: 0 auto; object-fit: cover; object-position: center ${cropPos}; border: 0;`
+            : `width: 100%; max-width: 260px; height: auto; border-radius: ${imgRadius}; display: block; margin: 0 auto; object-fit: cover; border: 0;`;
+
+          const imgInner = block.url
+            ? `<img src="${block.url}" width="260" alt="${block.altText || ''}" style="${imgStyle}">`
+            : `<div style="width: 100%; max-width: 260px; height: ${maxH > 0 ? maxH : 160}px; background: #eeeeee; border: 2px dashed #cccccc; border-radius: 10px; margin: 0 auto; display: flex; align-items: center; justify-content: center; color: #999999; font-size: 10px; font-family: sans-serif;">IMAGEM / GIF</div>`;
+
+          const imgHtml = maxH > 0 && block.url
+            ? `<div style="width: 100%; max-width: 260px; max-height: ${maxH}px; overflow: hidden; border-radius: ${imgRadius}; margin: 0 auto;">${imgInner}</div>`
+            : imgInner;
 
           const textHtml = `
             <div style="padding: 10px 15px; text-align: ${textAlign}; box-sizing: border-box; font-family: ${blockFont};">
-              ${block.title ? `<h3 style="font-family: ${blockFont}; color: ${brand.primaryColor}; margin: 0 0 8px 0; font-size: 18px; text-align: ${textAlign}; font-weight: bold;">${block.title}</h3>` : ''}
+              ${block.title ? `<h3 style="font-family: ${blockFont}; color: ${titleColor}; margin: 0 0 8px 0; font-size: ${titleSize}px; text-align: ${textAlign}; font-weight: bold; line-height: 1.25;">${block.title}</h3>` : ''}
               <p style="${blockStyle} white-space: pre-wrap;">${block.content || ''}</p>
             </div>
           `;
@@ -114,6 +139,8 @@ export const generateEmailHtml = (state: AppState): string => {
         case 'card': {
           const cardBg = block.bgColor || '#FFE066';
           const cardText = block.fontColor || '#14261C';
+          const cardTitleColor = block.titleColor || cardText;
+          const cardTitleSize = block.titleFontSize || '22';
           const bStyle = block.borderStyle || 'none';
           const bColor = block.borderColor || '#14261C';
           const borderCss = bStyle === 'none' ? 'none' : `2px ${bStyle} ${bColor}`;
@@ -130,13 +157,13 @@ export const generateEmailHtml = (state: AppState): string => {
             : '';
 
           const highlightHtml = block.highlightText
-            ? `<div style="font-family: ${blockFont}; font-size: 36px; font-weight: 900; line-height: 1.05; letter-spacing: -0.02em; color: ${cardText}; margin: 0 0 10px 0; text-align: ${textAlign};">
+            ? `<div class="card-highlight" style="font-family: ${blockFont}; font-size: 36px; font-weight: 900; line-height: 1.05; letter-spacing: -0.02em; color: ${cardTitleColor}; margin: 0 0 10px 0; text-align: ${textAlign};">
                  ${block.highlightText}
                </div>`
             : '';
 
           const titleHtml = block.title
-            ? `<h2 style="font-family: ${blockFont}; font-size: 22px; font-weight: 800; line-height: 1.2; color: ${cardText}; margin: 0 0 10px 0; text-align: ${textAlign};">
+            ? `<h2 style="font-family: ${blockFont}; font-size: ${cardTitleSize}px; font-weight: 800; line-height: 1.2; color: ${cardTitleColor}; margin: 0 0 10px 0; text-align: ${textAlign};">
                  ${block.title}
                </h2>`
             : '';
@@ -147,7 +174,7 @@ export const generateEmailHtml = (state: AppState): string => {
 
           const ctaHtml = block.ctaText
             ? `<div style="margin-top: 18px; text-align: ${textAlign}; font-family: ${blockFont};">
-                 <a href="${block.ctaUrl || '#'}" target="_blank" style="font-family: ${blockFont}; display: inline-block; background-color: ${block.ctaBgColor || '#14261C'}; color: ${block.ctaTextColor || '#FFFFFF'}; padding: 12px 24px; border-radius: 999px; text-decoration: none; font-weight: 800; font-size: 13px;">
+                 <a href="${block.ctaUrl || '#'}" target="_blank" class="btn-cta" style="font-family: ${blockFont}; display: inline-block; background-color: ${block.ctaBgColor || '#14261C'}; color: ${block.ctaTextColor || '#FFFFFF'}; padding: 12px 24px; border-radius: 999px; text-decoration: none; font-weight: 800; font-size: 13px; max-width: 100%; box-sizing: border-box;">
                    ${block.ctaText}
                  </a>
                </div>`
@@ -194,7 +221,7 @@ export const generateEmailHtml = (state: AppState): string => {
             <div id="block-${block.id}" style="padding: ${pTop}px 0 ${pBottom}px 0;">
               <table border="0" cellpadding="0" cellspacing="0" width="100%" style="border-collapse: separate; width: 100%;">
                 <tr>
-                  <td style="background-color: ${cardBg}; border: ${borderCss}; border-radius: ${radius}px; padding: 26px 24px; font-family: ${blockFont};">
+                  <td class="card-box" style="background-color: ${cardBg}; border: ${borderCss}; border-radius: ${radius}px; padding: 26px 24px; font-family: ${blockFont};">
                     ${innerCardHtml}
                   </td>
                 </tr>
@@ -211,13 +238,17 @@ export const generateEmailHtml = (state: AppState): string => {
           const containerRadius = block.borderRadius ?? 22;
           const hasContainerBg = containerBg !== 'transparent';
 
+          const gridTitleColor = block.titleColor || block.fontColor || '#FFFFFF';
+          const gridTitleSize = block.titleFontSize || '24';
+          const gridTextSize = block.fontSize || '13';
+
           return `
             <div id="block-${block.id}" style="padding: ${pTop}px 0 ${pBottom}px 0; font-family: ${blockFont};">
               <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: ${containerBg}; border-radius: ${containerRadius}px; border-collapse: separate;">
                 <tr>
                   <td style="padding: ${hasContainerBg ? '24px 14px' : '0'}; font-family: ${blockFont};">
-                    ${block.title ? `<h2 style="font-family: ${blockFont}; color: ${block.fontColor || '#FFFFFF'}; margin: 0 0 6px 0; font-size: 24px; font-weight: 900; text-align: center;">${block.title}</h2>` : ''}
-                    ${block.content ? `<p style="font-family: ${blockFont}; color: ${block.fontColor || '#FFFFFF'}; margin: 0 0 18px 0; font-size: 13px; text-align: center; opacity: 0.9;">${block.content}</p>` : ''}
+                    ${block.title ? `<h2 style="font-family: ${blockFont}; color: ${gridTitleColor}; margin: 0 0 6px 0; font-size: ${gridTitleSize}px; font-weight: 900; text-align: center;">${block.title}</h2>` : ''}
+                    ${block.content ? `<p style="font-family: ${blockFont}; color: ${block.fontColor || '#FFFFFF'}; margin: 0 0 18px 0; font-size: ${gridTextSize}px; text-align: center; opacity: 0.9;">${block.content}</p>` : ''}
                     <table border="0" cellpadding="0" cellspacing="0" width="100%" style="border-collapse: collapse;">
                       <tr>
                         ${items.map(item => `
@@ -277,26 +308,16 @@ export const generateEmailHtml = (state: AppState): string => {
     if (activeLinks.length === 0) return '';
 
     return `
-      <div style="padding: 30px 0; border-top: 1px solid rgba(0,0,0,0.05); margin-top: 30px; text-align: center;">
-        <table border="0" cellpadding="0" cellspacing="0" style="margin: 0 auto;">
-          <tr>
-            ${activeLinks.map(link => `
-              <td style="padding: 0 6px;">
-                <a href="${formatSocialHref(link.id, link.url)}" target="_blank" style="text-decoration: none; display: block;">
-                  <div style="background-color: ${brand.primaryColor}; border-radius: 12px; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center;">
-                    <table border="0" cellpadding="0" cellspacing="0" width="100%">
-                      <tr>
-                        <td align="center" style="padding: 10px;">
-                          <img src="${link.icon}" width="24" height="24" alt="${link.id}" style="display: block; border: 0;">
-                        </td>
-                      </tr>
-                    </table>
-                  </div>
-                </a>
-              </td>
-            `).join('')}
-          </tr>
-        </table>
+      <div style="padding: 26px 0; border-top: 1px solid rgba(0,0,0,0.06); margin-top: 26px; text-align: center;">
+        <div style="text-align: center; font-size: 0; line-height: 0;">
+          ${activeLinks.map(link => `
+            <a href="${formatSocialHref(link.id, link.url)}" target="_blank" style="text-decoration: none; display: inline-block; margin: 5px; vertical-align: middle;">
+              <span style="background-color: ${brand.primaryColor}; border-radius: 12px; width: 42px; height: 42px; display: inline-block; text-align: center; line-height: 42px;">
+                <img src="${link.icon}" width="22" height="22" alt="${link.id}" style="display: inline-block; vertical-align: middle; border: 0;">
+              </span>
+            </a>
+          `).join('')}
+        </div>
       </div>
     `;
   };
@@ -309,16 +330,17 @@ export const generateEmailHtml = (state: AppState): string => {
     : isStaticBanner
     ? (brand.bannerUrl || '')
     : '';
+  const isBannerRounded = brand.bannerRounded !== false;
   const logoW = Math.min(480, Math.max(60, brand.logoWidth || 160));
   const brandFontStack = formatFont(activeFont);
 
   const emailCss = `
-    body { margin: 0; padding: 0; font-family: ${brandFontStack}; background-color: ${templateBgColor} !important; }
-    .container { width: 100%; max-width: 600px; margin: 0 auto; background-color: ${templateBgColor}; border-radius: 8px; overflow: hidden; }
-    .header { padding: ${isBanner ? '0' : '40px 30px'}; text-align: center; }
+    body { margin: 0; padding: 0; font-family: ${brandFontStack}; background-color: ${templateBgColor} !important; -webkit-text-size-adjust: 100%; }
+    .container { width: 100%; max-width: 600px; margin: 0 auto; background-color: ${templateBgColor}; border-radius: 8px; overflow: hidden; overflow-wrap: break-word; word-wrap: break-word; }
+    .header { padding: ${isBanner ? (isBannerRounded ? '20px 32px 6px 32px' : '0') : '40px 30px'}; text-align: center; }
     .header-content { padding: 40px 30px; }
     .logo { width: ${logoW}px; max-width: 100%; height: auto; margin-bottom: 12px; display: inline-block; }
-    .banner { width: 100%; display: block; border: 0; }
+    .banner { width: 100%; display: block; border: 0; border-radius: ${isBannerRounded ? '12px' : '0px'}; }
     .slogan { font-size: 11px; color: #777777; font-weight: 500; letter-spacing: 0.15em; text-transform: uppercase; }
     .content { padding: 20px 32px; }
     .separator-line {
@@ -331,17 +353,28 @@ export const generateEmailHtml = (state: AppState): string => {
     .footer { padding: 36px 30px; font-size: 12px; color: #999999; text-align: center; background-color: rgba(0,0,0,0.01); line-height: 1.6; }
 
     @media only screen and (max-width: 520px) {
-      .container { width: 100% !important; margin: 0 !important; border-radius: 0 !important; }
+      .email-outer-td { padding: 8px 4px !important; }
+      .container { width: 100% !important; max-width: 100% !important; margin: 0 !important; border-radius: 0 !important; }
+      .header-content { padding: 24px 16px !important; }
+      .header-banner-rounded { padding: 12px 14px 4px 14px !important; }
       .content { padding: 16px !important; }
+      .footer { padding: 24px 16px !important; }
+      .card-box { padding: 20px 16px !important; }
+      .card-highlight { font-size: 26px !important; }
+      .btn-cta { max-width: 100% !important; box-sizing: border-box !important; word-break: break-word !important; }
       .column {
         width: 100% !important;
         display: block !important;
         max-width: 100% !important;
         box-sizing: border-box !important;
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+      }
+      .column + .column {
+        margin-top: 12px !important;
       }
       .column img {
         max-width: 100% !important;
-        height: auto !important;
       }
     }
   `;
@@ -349,11 +382,11 @@ export const generateEmailHtml = (state: AppState): string => {
   const emailBody = `
   <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: ${templateBgColor};">
     <tr>
-      <td align="center" style="padding: 32px 0;">
+      <td align="center" class="email-outer-td" style="padding: 32px 0;">
         <div class="container">
-          <div class="header">
+          <div class="header ${isBanner && isBannerRounded ? 'header-banner-rounded' : ''}">
             ${isBanner && activeBannerUrl ?
-              `<img src="${activeBannerUrl}" alt="${brand.name}" class="banner">` :
+              `<img src="${activeBannerUrl}" width="${isBannerRounded ? '536' : '600'}" alt="${brand.name}" class="banner" style="width: 100%; max-width: 100%; height: auto; display: block; border: 0; border-radius: ${isBannerRounded ? '12px' : '0px'};">` :
               `<div class="header-content">
                 ${brand.logoUrl ? `<img src="${brand.logoUrl}" width="${logoW}" alt="${brand.name}" class="logo" style="width: ${logoW}px; max-width: 100%; height: auto; margin-bottom: 12px;">` : `<h1 style="color: ${brand.primaryColor}; margin:0; font-size: 28px;">${brand.name}</h1>`}
                 ${brand.slogan ? `<div class="slogan">${brand.slogan}</div>` : ''}

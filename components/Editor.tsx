@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { AppState, EmailBlock, BlockType, BrandSettings, GridCardItem } from '../types';
-import { processMediaFile } from '../services/dbService';
+import { processMediaFile, cropImageToHeight } from '../services/dbService';
 
 interface EditorProps {
   state: AppState;
@@ -52,6 +52,7 @@ const Editor: React.FC<EditorProps> = ({
   const [mediaModeByBlock, setMediaModeByBlock] = useState<Record<string, 'upload' | 'url'>>({});
   const [headerMediaMode, setHeaderMediaMode] = useState<'upload' | 'url'>('upload');
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
+  const [croppingBlockId, setCroppingBlockId] = useState<string | null>(null);
   const [isAddingClient, setIsAddingClient] = useState(false);
   const [newClientName, setNewClientName] = useState('');
   const [confirmDeleteBrandId, setConfirmDeleteBrandId] = useState<string | null>(null);
@@ -124,6 +125,7 @@ const Editor: React.FC<EditorProps> = ({
       headerType: 'logo',
       bannerUrl: '',
       bannerGifUrl: '',
+      bannerRounded: true,
       primaryColor: '#00E6A8',
       secondaryColor: '#00CFFF',
       fontFamily: 'Plus Jakarta Sans',
@@ -409,7 +411,7 @@ const Editor: React.FC<EditorProps> = ({
   };
 
   return (
-    <div className="space-y-6 bg-[#0D2330] p-5 rounded-2xl border border-white/10">
+    <div className="space-y-5 bg-[#0D2330] p-3.5 sm:p-5 rounded-2xl border border-white/10">
       {/* Abas simplificadas do Editor */}
       <div className="grid grid-cols-2 gap-1.5 p-1 bg-black/30 rounded-xl border border-white/5">
         <button
@@ -610,24 +612,24 @@ const Editor: React.FC<EditorProps> = ({
                         <p className="text-[11px] text-gray-400 bg-white/[0.04] px-2.5 py-1.5 rounded-lg">
                           Caixa destacada com cor de fundo, selo no topo, número grande, GIF/arte recortada e botão.
                         </p>
-                        <div className="grid grid-cols-2 gap-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                           <div>
                             <label className="text-[11px] text-gray-400 block mb-1">Fundo do Card</label>
                             <div className="flex items-center gap-1.5 bg-brand-bg px-2 py-1 rounded-lg border border-white/10">
-                              <input type="color" value={block.bgColor || '#FFD60A'} onChange={e => updateBlock(block.id, { bgColor: e.target.value })} className="w-6 h-6 bg-transparent border-0 cursor-pointer" />
-                              <input type="text" value={block.bgColor || '#FFD60A'} onChange={e => updateBlock(block.id, { bgColor: e.target.value })} className="w-full bg-transparent text-[11px] font-mono outline-none" />
+                              <input type="color" value={block.bgColor || '#FFD60A'} onChange={e => updateBlock(block.id, { bgColor: e.target.value })} className="w-6 h-6 bg-transparent border-0 cursor-pointer flex-shrink-0" />
+                              <input type="text" value={block.bgColor || '#FFD60A'} onChange={e => updateBlock(block.id, { bgColor: e.target.value })} className="w-full min-w-0 bg-transparent text-[11px] font-mono outline-none" />
                             </div>
                           </div>
                           <div>
                             <label className="text-[11px] text-gray-400 block mb-1">Cor do Texto</label>
                             <div className="flex items-center gap-1.5 bg-brand-bg px-2 py-1 rounded-lg border border-white/10">
-                              <input type="color" value={block.fontColor || '#14261C'} onChange={e => updateBlock(block.id, { fontColor: e.target.value })} className="w-6 h-6 bg-transparent border-0 cursor-pointer" />
-                              <input type="text" value={block.fontColor || '#14261C'} onChange={e => updateBlock(block.id, { fontColor: e.target.value })} className="w-full bg-transparent text-[11px] font-mono outline-none" />
+                              <input type="color" value={block.fontColor || '#14261C'} onChange={e => updateBlock(block.id, { fontColor: e.target.value })} className="w-6 h-6 bg-transparent border-0 cursor-pointer flex-shrink-0" />
+                              <input type="text" value={block.fontColor || '#14261C'} onChange={e => updateBlock(block.id, { fontColor: e.target.value })} className="w-full min-w-0 bg-transparent text-[11px] font-mono outline-none" />
                             </div>
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-3 gap-2">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                           <div>
                             <label className="text-[11px] text-gray-400 block mb-1">Borda</label>
                             <select
@@ -699,6 +701,15 @@ const Editor: React.FC<EditorProps> = ({
                           onChange={e => updateBlock(block.id, { title: e.target.value })}
                           placeholder={block.type === 'quote' ? 'Autor da citação' : 'Título'}
                         />
+                        {block.type === 'list' && (
+                          <textarea
+                            className="w-full bg-brand-bg border border-white/10 text-xs outline-none p-2.5 rounded-lg resize-none focus:border-brand-blue"
+                            rows={2}
+                            value={block.subtitle || ''}
+                            onChange={e => updateBlock(block.id, { subtitle: e.target.value })}
+                            placeholder="Subtítulo antes da lista (opcional — se vazio, não aparece no e-mail)"
+                          />
+                        )}
                         {block.type !== 'list' && (
                           <textarea
                             className="w-full bg-brand-bg border border-white/10 text-xs outline-none p-2.5 rounded-lg resize-none focus:border-brand-blue"
@@ -950,6 +961,99 @@ const Editor: React.FC<EditorProps> = ({
                             </div>
                           )}
                         </div>
+
+                        {block.type === 'imageText' && (
+                          <div className="bg-brand-bg/70 p-2.5 rounded-lg border border-white/5 space-y-2">
+                            <div className="flex items-center justify-between gap-2 text-[11px]">
+                              <span className="text-gray-300 font-semibold">Compactar / Cortar Altura</span>
+                              <span className="font-mono text-brand-blue font-bold tabular-nums">
+                                {block.imageMaxHeight && block.imageMaxHeight > 0 ? `${block.imageMaxHeight}px` : 'Original'}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap gap-1">
+                              {[
+                                { label: 'Original', val: 0 },
+                                { label: '280px', val: 280 },
+                                { label: '220px', val: 220 },
+                                { label: '180px', val: 180 },
+                                { label: '140px', val: 140 }
+                              ].map(preset => {
+                                const isCurrent = (block.imageMaxHeight || 0) === preset.val;
+                                return (
+                                  <button
+                                    key={preset.val}
+                                    type="button"
+                                    onClick={() => updateBlock(block.id, { imageMaxHeight: preset.val || undefined })}
+                                    className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors ${
+                                      isCurrent ? 'bg-brand-blue text-black' : 'bg-white/5 text-gray-400 hover:text-white'
+                                    }`}
+                                  >
+                                    {preset.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <input
+                              type="range"
+                              min={100}
+                              max={420}
+                              step={10}
+                              value={block.imageMaxHeight || 240}
+                              onChange={e => updateBlock(block.id, { imageMaxHeight: parseInt(e.target.value) || 240 })}
+                              className="w-full accent-brand-blue cursor-pointer"
+                            />
+
+                            {block.imageMaxHeight && block.imageMaxHeight > 0 && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                                <div className="flex items-center gap-1">
+                                  <span className="text-[11px] text-gray-400 mr-1">Enquadrar:</span>
+                                  {(['top', 'center', 'bottom'] as const).map(pos => (
+                                    <button
+                                      key={pos}
+                                      type="button"
+                                      onClick={() => updateBlock(block.id, { imageCropPosition: pos })}
+                                      className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                                        (block.imageCropPosition || 'center') === pos ? 'bg-brand-green text-black' : 'bg-white/5 text-gray-400 hover:text-white'
+                                      }`}
+                                    >
+                                      {pos === 'top' ? 'Topo' : pos === 'center' ? 'Centro' : 'Base'}
+                                    </button>
+                                  ))}
+                                </div>
+
+                                {block.url && (
+                                  <button
+                                    type="button"
+                                    disabled={croppingBlockId === block.id}
+                                    onClick={async () => {
+                                      try {
+                                        setCroppingBlockId(block.id);
+                                        setMediaNotice(null);
+                                        const cropped = await cropImageToHeight(
+                                          block.url || '',
+                                          block.imageMaxHeight || 220,
+                                          block.imageCropPosition || 'center'
+                                        );
+                                        updateBlock(block.id, { url: cropped, imageMaxHeight: undefined });
+                                        setMediaNotice('Imagem recortada definitivamente e pronta para Gmail!');
+                                      } catch (err: any) {
+                                        setMediaNotice(err?.message || 'Não foi possível recortar esta imagem.');
+                                      } finally {
+                                        setCroppingBlockId(null);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-brand-green/20 hover:bg-brand-green/30 border border-brand-green/40 text-brand-green text-[11px] font-bold transition-colors disabled:opacity-50"
+                                    title="Recorta o arquivo de verdade para funcionar 100% no Gmail sem esticar"
+                                  >
+                                    {croppingBlockId === block.id ? 'Recortando...' : 'Aplicar recorte p/ Gmail'}
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -1000,44 +1104,114 @@ const Editor: React.FC<EditorProps> = ({
                     )}
 
                     {/* Controles tipográficos e espaçamento */}
-                    <div className="pt-2.5 border-t border-white/5 space-y-2" onClick={e => e.stopPropagation()}>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 flex-1 min-w-[160px]">
-                          <span className="text-[11px] text-gray-400">Fonte</span>
-                          <select
-                            value={block.fontFamily || ''}
-                            onChange={e => updateBlock(block.id, { fontFamily: e.target.value || undefined })}
-                            className="flex-1 min-w-0 bg-brand-bg border border-white/10 px-2 py-1 rounded-lg text-[11px] text-white outline-none focus:border-brand-blue"
-                            title="Fonte deste bloco"
-                          >
-                            <option value="">Padrão da Marca ({activeBrand.fontFamily})</option>
-                            {PRESET_FONTS.map(f => (
-                              <option key={f.value} value={f.value}>{f.name}</option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[11px] text-gray-400">Tam</span>
-                          <input
-                            type="number"
-                            min="10"
-                            max="48"
-                            value={block.fontSize || '16'}
-                            onChange={e => updateBlock(block.id, { fontSize: e.target.value })}
-                            className="w-12 bg-brand-bg border border-white/10 py-1 rounded text-xs text-center tabular-nums"
-                          />
-                          {block.type !== 'card' && block.type !== 'cardsGrid' && block.type !== 'button' && (
-                            <input
-                              type="color"
-                              title="Cor do texto"
-                              value={block.fontColor || '#333333'}
-                              onChange={e => updateBlock(block.id, { fontColor: e.target.value })}
-                              className="w-6 h-6 bg-transparent border-0 cursor-pointer"
-                            />
-                          )}
-                        </div>
+                    <div className="pt-2.5 border-t border-white/5 space-y-2.5" onClick={e => e.stopPropagation()}>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] text-gray-400 w-10">Fonte</span>
+                        <select
+                          value={block.fontFamily || ''}
+                          onChange={e => updateBlock(block.id, { fontFamily: e.target.value || undefined })}
+                          className="flex-1 min-w-0 bg-brand-bg border border-white/10 px-2 py-1 rounded-lg text-[11px] text-white outline-none focus:border-brand-blue"
+                          title="Fonte deste bloco"
+                        >
+                          <option value="">Padrão da Marca ({activeBrand.fontFamily})</option>
+                          {PRESET_FONTS.map(f => (
+                            <option key={f.value} value={f.value}>{f.name}</option>
+                          ))}
+                        </select>
                       </div>
+
+                      {(() => {
+                        const hasTitle = block.type === 'text' || block.type === 'imageText' || block.type === 'list' || block.type === 'card' || block.type === 'cardsGrid' || block.type === 'quote';
+                        const defaultTitleSize =
+                          block.type === 'text' ? '22' :
+                          block.type === 'list' ? '20' :
+                          block.type === 'imageText' ? '18' :
+                          block.type === 'card' ? '22' :
+                          block.type === 'cardsGrid' ? '24' : '14';
+                        const defaultTitleColor =
+                          block.type === 'card'
+                            ? (block.fontColor || '#14261C')
+                            : block.type === 'cardsGrid'
+                            ? (block.fontColor || '#FFFFFF')
+                            : (activeBrand.primaryColor || '#00E6A8');
+                        const defaultTextSize =
+                          block.type === 'quote' ? '18' :
+                          block.type === 'cardsGrid' ? '13' :
+                          block.type === 'image' ? '11' : '16';
+                        const defaultTextColor =
+                          block.type === 'card' ? '#14261C' :
+                          block.type === 'cardsGrid' ? '#FFFFFF' :
+                          block.type === 'image' ? '#777777' : '#333333';
+
+                        return (
+                          <div className={`grid ${hasTitle ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'} gap-2`}>
+                            {hasTitle && (
+                              <div className="bg-brand-bg/70 border border-white/10 rounded-lg px-2 py-1.5 space-y-1">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide">
+                                    {block.type === 'quote' ? 'Autor' : 'Título'}
+                                  </span>
+                                  {(block.titleColor || block.titleFontSize) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => updateBlock(block.id, { titleColor: undefined, titleFontSize: undefined })}
+                                      className="text-[10px] text-gray-400 hover:text-white underline"
+                                    >
+                                      Padrão
+                                    </button>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    type="number"
+                                    min="10"
+                                    max="56"
+                                    value={block.titleFontSize || defaultTitleSize}
+                                    onChange={e => updateBlock(block.id, { titleFontSize: e.target.value })}
+                                    className="w-12 bg-black/30 border border-white/10 py-1 rounded text-xs text-center tabular-nums"
+                                    title="Tamanho da letra do título (px)"
+                                  />
+                                  <span className="text-[10px] text-gray-500">px</span>
+                                  <input
+                                    type="color"
+                                    title="Cor do título"
+                                    value={block.titleColor || defaultTitleColor}
+                                    onChange={e => updateBlock(block.id, { titleColor: e.target.value })}
+                                    className="w-6 h-6 bg-transparent border-0 cursor-pointer ml-auto"
+                                  />
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="bg-brand-bg/70 border border-white/10 rounded-lg px-2 py-1.5 space-y-1">
+                              <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide block">
+                                {block.type === 'button' ? 'Texto do Botão' : block.type === 'image' ? 'Legenda' : 'Texto'}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  min="10"
+                                  max="48"
+                                  value={block.fontSize || defaultTextSize}
+                                  onChange={e => updateBlock(block.id, { fontSize: e.target.value })}
+                                  className="w-12 bg-black/30 border border-white/10 py-1 rounded text-xs text-center tabular-nums"
+                                  title="Tamanho da letra do texto (px)"
+                                />
+                                <span className="text-[10px] text-gray-500">px</span>
+                                {block.type !== 'button' && (
+                                  <input
+                                    type="color"
+                                    title="Cor do texto"
+                                    value={block.fontColor || defaultTextColor}
+                                    onChange={e => updateBlock(block.id, { fontColor: e.target.value })}
+                                    className="w-6 h-6 bg-transparent border-0 cursor-pointer ml-auto"
+                                  />
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex bg-brand-bg p-0.5 rounded-lg border border-white/10">
@@ -1402,6 +1576,18 @@ const Editor: React.FC<EditorProps> = ({
                 />
               )}
 
+              {(activeBrand.headerType === 'banner' || activeBrand.headerType === 'bannerGif') && (
+                <label className="flex items-center gap-2 p-2.5 rounded-xl bg-brand-bg/70 border border-white/10 text-xs text-gray-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={activeBrand.bannerRounded !== false}
+                    onChange={e => updateActiveBrand({ bannerRounded: e.target.checked })}
+                    className="accent-brand-green"
+                  />
+                  Cantos arredondados no banner (estilo bloco)
+                </label>
+              )}
+
               {activeBrand.headerType === 'logo' && (
                 <div className="p-2.5 rounded-xl bg-brand-bg/70 border border-white/10 space-y-1.5">
                   <div className="flex items-center justify-between text-[11px]">
@@ -1432,19 +1618,19 @@ const Editor: React.FC<EditorProps> = ({
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label className="text-xs text-gray-400 block">Cor Primária</label>
                 <div className="flex gap-2 items-center bg-brand-bg px-2 py-1.5 rounded-lg border border-white/10">
-                  <input type="color" value={activeBrand.primaryColor} onChange={e => updateActiveBrand({ primaryColor: e.target.value })} className="w-7 h-7 bg-transparent cursor-pointer border-none" />
-                  <input type="text" value={activeBrand.primaryColor} onChange={e => updateActiveBrand({ primaryColor: e.target.value })} className="w-full bg-transparent text-xs outline-none font-mono uppercase" />
+                  <input type="color" value={activeBrand.primaryColor} onChange={e => updateActiveBrand({ primaryColor: e.target.value })} className="w-7 h-7 bg-transparent cursor-pointer border-none flex-shrink-0" />
+                  <input type="text" value={activeBrand.primaryColor} onChange={e => updateActiveBrand({ primaryColor: e.target.value })} className="w-full min-w-0 bg-transparent text-xs outline-none font-mono uppercase" />
                 </div>
               </div>
               <div className="space-y-1">
                 <label className="text-xs text-gray-400 block">Cor Secundária</label>
                 <div className="flex gap-2 items-center bg-brand-bg px-2 py-1.5 rounded-lg border border-white/10">
-                  <input type="color" value={activeBrand.secondaryColor} onChange={e => updateActiveBrand({ secondaryColor: e.target.value })} className="w-7 h-7 bg-transparent cursor-pointer border-none" />
-                  <input type="text" value={activeBrand.secondaryColor} onChange={e => updateActiveBrand({ secondaryColor: e.target.value })} className="w-full bg-transparent text-xs outline-none font-mono uppercase" />
+                  <input type="color" value={activeBrand.secondaryColor} onChange={e => updateActiveBrand({ secondaryColor: e.target.value })} className="w-7 h-7 bg-transparent cursor-pointer border-none flex-shrink-0" />
+                  <input type="text" value={activeBrand.secondaryColor} onChange={e => updateActiveBrand({ secondaryColor: e.target.value })} className="w-full min-w-0 bg-transparent text-xs outline-none font-mono uppercase" />
                 </div>
               </div>
             </div>
@@ -1474,9 +1660,9 @@ const Editor: React.FC<EditorProps> = ({
           </div>
 
           {/* Redes Sociais vinculadas ao cliente */}
-          <div className="space-y-3 p-4 bg-black/25 rounded-xl border border-white/10">
+          <div className="space-y-3 p-3.5 sm:p-4 bg-black/25 rounded-xl border border-white/10">
             <h3 className="text-xs font-bold text-brand-blue">Redes Sociais do Cliente</h3>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label className="text-[11px] text-gray-400">Instagram</label>
                 <input type="text" value={state.social.instagram} onChange={e => updateBrandSocial('instagram', e.target.value)} placeholder="Link ou @user" className="w-full bg-brand-bg border border-white/10 px-2.5 py-2 rounded-lg text-xs outline-none focus:border-brand-blue" />
