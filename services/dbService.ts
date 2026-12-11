@@ -1,4 +1,3 @@
-
 const DB_NAME = 'EasyMailMKT_Storage';
 const STORE_NAME = 'app_data';
 const STATE_KEY = 'main_state';
@@ -51,4 +50,70 @@ export const loadAppState = async (): Promise<any | null> => {
     console.error("Erro ao carregar do IndexedDB:", error);
     return null;
   }
+};
+
+/**
+ * Lê arquivo de imagem ou GIF animado.
+ * - GIFs animados são preservados intactos (sem passar por canvas, para manter a animação).
+ * - Imagens estáticas muito grandes são redimensionadas suavemente para caber em e-mails e no Firestore.
+ */
+export const processMediaFile = (file: File): Promise<{ dataUrl: string; warning?: string }> => {
+  return new Promise((resolve, reject) => {
+    if (file.size > 2.5 * 1024 * 1024) {
+      reject(new Error('O arquivo selecionado ultrapassa 2,5MB. Para GIFs ou artes maiores, recomendamos hospedar e colar a URL.'));
+      return;
+    }
+
+    const isGif = file.type === 'image/gif' || file.name.toLowerCase().endsWith('.gif');
+    const reader = new FileReader();
+
+    reader.onerror = () => reject(new Error('Falha ao ler o arquivo.'));
+    reader.onloadend = () => {
+      const base64 = reader.result as string;
+
+      if (isGif) {
+        const warning = file.size > 650 * 1024
+          ? 'GIF carregado! Como ele tem mais de 650KB, para sincronizar na nuvem recomendamos usar uma URL externa ou um GIF mais leve.'
+          : undefined;
+        resolve({ dataUrl: base64, warning });
+        return;
+      }
+
+      // Se a imagem estática já for leve (< 350KB), mantém original (preserva transparência PNG perfeita)
+      if (file.size <= 350 * 1024) {
+        resolve({ dataUrl: base64 });
+        return;
+      }
+
+      // Redimensiona imagem estática grande mantendo transparência em PNG ou comprimindo JPEG
+      const img = new Image();
+      img.onload = () => {
+        const maxWidth = 1000;
+        let width = img.width;
+        let height = img.height;
+        if (width > maxWidth) {
+          height = Math.round((height * maxWidth) / width);
+          width = maxWidth;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve({ dataUrl: base64 });
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const isPng = file.type === 'image/png';
+        const compressed = isPng
+          ? canvas.toDataURL('image/png')
+          : canvas.toDataURL('image/jpeg', 0.84);
+        resolve({ dataUrl: compressed });
+      };
+      img.onerror = () => resolve({ dataUrl: base64 });
+      img.src = base64;
+    };
+
+    reader.readAsDataURL(file);
+  });
 };

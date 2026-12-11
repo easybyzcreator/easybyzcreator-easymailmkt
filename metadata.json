@@ -1,5 +1,6 @@
 {
-  "name": "EASY MAILMKT",
+  "name": "https://easybyzcreator-easymailmkt.vercel.app/",
   "description": "Crie modelos de email marketing profissionais com ajuda de IA, personalize com sua marca e baixe o HTML pronto para envio.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": []
 }

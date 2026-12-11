@@ -1,88 +1,335 @@
-
-import { AppState, BrandSettings, SavedTemplate } from './types';
-import { generateEmailHtml } from './utils/templateGenerator';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { AppState, BrandSettings, SavedTemplate, TemplateStatus } from './types';
+import { generateEmailHtml, generatePreviewParts, generatePreviewShellHtml } from './utils/templateGenerator';
 import Editor from './components/Editor';
 import Footer from './components/Footer';
-import React, { useState, useRef, useEffect } from 'react';
 import { saveAppState, loadAppState } from './services/dbService';
+import {
+  ensureFirebaseAnonymousSession,
+  signOutFirebase,
+  testFirebaseConnection,
+  fetchBrandsFromCloud,
+  fetchTemplatesFromCloud,
+  upsertBrandToCloud,
+  upsertTemplateToCloud,
+  deleteBrandFromCloud,
+  deleteTemplateFromCloud
+} from './services/firebaseService';
+
+const ACCESS_PIN = (import.meta as any).env?.VITE_ACCESS_PIN || '1306';
 
 const DEFAULT_BRAND: BrandSettings = {
   id: 'default',
   name: 'Minha Marca',
   slogan: '',
   logoUrl: 'https://i.ibb.co/H3YgGbD/patitour-2026-01-27-T100554-149.png',
+  logoWidth: 160,
   headerType: 'logo',
   bannerUrl: '',
+  bannerGifUrl: '',
   primaryColor: '#00E6A8',
   secondaryColor: '#00CFFF',
-  fontFamily: 'Inter',
+  fontFamily: 'Plus Jakarta Sans',
   customFont: '',
+  social: { instagram: '', facebook: '', tiktok: '', whatsapp: '', youtube: '', linkedin: '', spotify: '', website: '' }
 };
 
 const INITIAL_BLOCKS = [
-  { id: '1', type: 'text', title: 'Bem-vindo ao Futuro do Marketing', content: 'Crie campanhas incríveis em minutos usando nossa tecnologia de blocos e assistência por IA.', fontSize: '16', fontColor: '#333333', textAlign: 'left', paddingTop: 20, paddingBottom: 20 },
-  { id: '2', type: 'button', buttonText: 'Começar Agora', url: 'https://easymailmkt.com', textAlign: 'center', paddingTop: 30, paddingBottom: 30 }
+  {
+    id: '1',
+    type: 'text' as const,
+    title: 'Bem-vindo ao Futuro do Marketing',
+    content: 'Crie campanhas incríveis em minutos usando blocos visuais, cards coloridos, GIFs animados e sua identidade de marca.',
+    fontSize: '16',
+    fontColor: '#333333',
+    textAlign: 'left' as const,
+    paddingTop: 20,
+    paddingBottom: 20
+  },
+  {
+    id: '2',
+    type: 'button' as const,
+    buttonText: 'Começar Agora',
+    url: 'https://easymailmkt.com',
+    textAlign: 'center' as const,
+    paddingTop: 24,
+    paddingBottom: 24
+  }
 ];
 
 const App: React.FC = () => {
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const [showOnboarding, setShowOnboarding] = useState(true);
+  const cloudBrandIdsRef = useRef<Set<string>>(new Set());
+  const cloudTemplateIdsRef = useRef<Set<string>>(new Set());
+
+  const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [isGalleryOpen, setIsGalleryOpen] = useState(false);
+  const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
+  const [saveNameInput, setSaveNameInput] = useState('');
+  const [saveStatusInput, setSaveStatusInput] = useState<TemplateStatus>('draft');
+  const [saveClientInput, setSaveClientInput] = useState('default');
+
+  const [galleryStatusFilter, setGalleryStatusFilter] = useState<'all' | TemplateStatus>('all');
+  const [galleryClientFilter, setGalleryClientFilter] = useState<string>('all');
+  const [gallerySearch, setGallerySearch] = useState('');
+
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
+  const [editorTab, setEditorTab] = useState<'blocks' | 'brand'>('blocks');
+  const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
+  const previewShellRef = useRef<string | null>(null);
   const [isLoadingDB, setIsLoadingDB] = useState(true);
-  
-  // Controle de acesso/login
+  const [toastMessage, setToastMessage] = useState<{ text: string; type: 'ok' | 'warn' } | null>(null);
+  const [cloudReady, setCloudReady] = useState(false);
+  const [cloudSetupHint, setCloudSetupHint] = useState<string | null>(null);
+
+  // Controle de acesso simplificado por senha (padrão 1306)
   const [isAuthorized, setIsAuthorized] = useState(() => localStorage.getItem('easy_mailmkt_logged') === 'true');
-  const [loginKey, setLoginKey] = useState('');
+  const [loginPin, setLoginPin] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
 
   const [state, setState] = useState<AppState>({
     activeBrandId: 'default',
+    activeTemplateId: null,
+    activeTemplateName: 'Sem título',
+    activeTemplateStatus: 'draft',
     brands: [DEFAULT_BRAND],
     blocks: INITIAL_BLOCKS,
-    social: { instagram: '', facebook: '', tiktok: '', website: '' },
+    social: { instagram: '', facebook: '', tiktok: '', whatsapp: '', youtube: '', linkedin: '', spotify: '', website: '' },
     subject: 'Sua Nova Campanha está Pronta!',
     previewMode: 'light',
     templateBgColor: '#f4f4f4',
     savedTemplates: []
   });
 
-  // Carregamento Inicial do IndexedDB
+  const showToast = useCallback((text: string, type: 'ok' | 'warn' = 'ok') => {
+    setToastMessage({ text, type });
+    setTimeout(() => {
+      setToastMessage(prev => (prev?.text === text ? null : prev));
+    }, 3800);
+  }, []);
+
+  const syncFromCloud = useCallback(async () => {
+    const authRes = await ensureFirebaseAnonymousSession();
+    if (!authRes.ok) {
+      if (authRes.errorCode === 'auth/operation-not-allowed' || authRes.errorCode === 'auth/admin-restricted-operation') {
+        setCloudSetupHint('Ative o login Anônimo no Firebase Console (Authentication → Sign-in method → Anônimo) e cole as regras do Firestore para sincronizar entre dispositivos.');
+      }
+      setCloudReady(false);
+      return;
+    }
+
+    await testFirebaseConnection();
+
+    try {
+      const [cloudBrands, cloudTemplates] = await Promise.all([
+        fetchBrandsFromCloud(),
+        fetchTemplatesFromCloud()
+      ]);
+
+      cloudBrandIdsRef.current = new Set(cloudBrands.map(b => b.id));
+      cloudTemplateIdsRef.current = new Set(cloudTemplates.map(t => t.id));
+      setCloudReady(true);
+      setCloudSetupHint(null);
+
+      setState(prev => {
+        const mergedBrandsMap = new Map<string, BrandSettings>();
+        prev.brands.forEach(b => mergedBrandsMap.set(b.id, b));
+        cloudBrands.forEach(b => mergedBrandsMap.set(b.id, b));
+        const mergedBrands = Array.from(mergedBrandsMap.values());
+
+        const mergedTemplatesMap = new Map<string, SavedTemplate>();
+        prev.savedTemplates.forEach(t => mergedTemplatesMap.set(t.id, t));
+        cloudTemplates.forEach(t => mergedTemplatesMap.set(t.id, t));
+        const mergedTemplates = Array.from(mergedTemplatesMap.values()).sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
+
+        const activeBrand = mergedBrands.find(b => b.id === prev.activeBrandId) || mergedBrands[0] || DEFAULT_BRAND;
+
+        return {
+          ...prev,
+          brands: mergedBrands.length > 0 ? mergedBrands : [DEFAULT_BRAND],
+          activeBrandId: activeBrand.id,
+          social: activeBrand.social || prev.social,
+          savedTemplates: mergedTemplates
+        };
+      });
+    } catch (err: any) {
+      setCloudReady(false);
+      if (String(err?.message || '').includes('Missing or insufficient permissions')) {
+        setCloudSetupHint('Publique as regras de segurança do Firestore no Console do Firebase para liberar a sincronização na nuvem.');
+      }
+    }
+  }, []);
+
+  // Carregamento inicial do cache local + sincronização com Firebase
   useEffect(() => {
     const initStorage = async () => {
       const saved = await loadAppState();
       if (saved) {
-        setState({
+        const normalizedTemplates: SavedTemplate[] = (saved.savedTemplates || []).map((t: any) => ({
+          ...t,
+          clientId: t.clientId || 'default',
+          status: t.status === 'ready' ? 'ready' : 'draft',
+          updatedAt: t.updatedAt || t.createdAt || Date.now()
+        }));
+        setState(prev => ({
+          ...prev,
           ...saved,
-          savedTemplates: saved.savedTemplates || [],
+          activeTemplateId: saved.activeTemplateId ?? null,
+          activeTemplateName: saved.activeTemplateName || 'Sem título',
+          activeTemplateStatus: saved.activeTemplateStatus === 'ready' ? 'ready' : 'draft',
+          savedTemplates: normalizedTemplates,
           previewMode: saved.previewMode || 'light',
           templateBgColor: saved.templateBgColor || '#f4f4f4'
-        });
+        }));
       }
       setIsLoadingDB(false);
+
+      if (localStorage.getItem('easy_mailmkt_logged') === 'true') {
+        syncFromCloud();
+      }
     };
     initStorage();
-  }, []);
+  }, [syncFromCloud]);
 
-  // Salvamento Automático no IndexedDB
+  // Salvamento automático local (IndexedDB)
   useEffect(() => {
     if (!isLoadingDB) {
       saveAppState(state);
     }
   }, [state, isLoadingDB]);
 
-  const handleLogin = (e: React.FormEvent) => {
+  // Sincronização automática debounced da marca/pasta ativa com Firebase
+  useEffect(() => {
+    if (isLoadingDB || !isAuthorized || !cloudReady) return;
+    const activeBrand = state.brands.find(b => b.id === state.activeBrandId);
+    if (!activeBrand) return;
+
+    const timer = setTimeout(() => {
+      upsertBrandToCloud(
+        { ...activeBrand, name: activeBrand.name.trim() || 'Cliente sem nome', social: state.social },
+        cloudBrandIdsRef.current
+      )
+        .then(() => {
+          setCloudSetupHint(null);
+        })
+        .catch((err: any) => {
+          if (String(err?.message || '').includes('Missing or insufficient permissions')) {
+            setCloudSetupHint('As regras do Firestore bloquearam a gravação. Cole e publique as regras atualizadas em Firestore Database → Rules no Firebase Console.');
+          }
+        });
+    }, 1400);
+
+    return () => clearTimeout(timer);
+  }, [state.brands, state.activeBrandId, state.social, isLoadingDB, isAuthorized, cloudReady]);
+
+  // Auto-save do rascunho/modelo aberto no momento
+  useEffect(() => {
+    if (isLoadingDB || !state.activeTemplateId) return;
+
+    const timer = setTimeout(() => {
+      const now = Date.now();
+      let updatedTemplate: SavedTemplate | null = null;
+
+      setState(prev => {
+        if (!prev.activeTemplateId) return prev;
+        const exists = prev.savedTemplates.some(t => t.id === prev.activeTemplateId);
+        if (!exists) return prev;
+
+        const nextTemplates = prev.savedTemplates.map(t => {
+          if (t.id !== prev.activeTemplateId) return t;
+          updatedTemplate = {
+            ...t,
+            name: prev.activeTemplateName || t.name,
+            clientId: prev.activeBrandId,
+            status: prev.activeTemplateStatus,
+            subject: prev.subject,
+            blocks: prev.blocks,
+            templateBgColor: prev.templateBgColor,
+            updatedAt: now
+          };
+          return updatedTemplate;
+        });
+
+        return { ...prev, savedTemplates: nextTemplates };
+      });
+
+      if (cloudReady && updatedTemplate) {
+        upsertTemplateToCloud(updatedTemplate, cloudTemplateIdsRef.current).catch(() => {});
+      }
+    }, 1500);
+
+    return () => clearTimeout(timer);
+  }, [state.blocks, state.subject, state.templateBgColor, state.activeBrandId, state.activeTemplateName, state.activeTemplateStatus, state.activeTemplateId, isLoadingDB, cloudReady]);
+
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loginKey.trim().length > 0) {
-      localStorage.setItem('easy_mailmkt_logged', 'true');
-      setIsAuthorized(true);
+    setLoginError('');
+    if (loginPin.trim() !== ACCESS_PIN) {
+      setLoginError('Senha incorreta. Tente novamente.');
+      return;
+    }
+
+    setIsLoggingIn(true);
+    localStorage.setItem('easy_mailmkt_logged', 'true');
+    setIsAuthorized(true);
+    await syncFromCloud();
+    setIsLoggingIn(false);
+  };
+
+  const handleLogout = async () => {
+    if (window.confirm('Deseja sair do portal?')) {
+      localStorage.removeItem('easy_mailmkt_logged');
+      await signOutFirebase();
+      setCloudReady(false);
+      setIsAuthorized(false);
+      setLoginPin('');
     }
   };
 
-  const scrollToBlock = (id: string) => {
+  const scrollToBlock = useCallback((id: string) => {
     if (iframeRef.current && iframeRef.current.contentWindow) {
       iframeRef.current.contentWindow.postMessage({ type: 'SCROLL_TO_BLOCK', id }, '*');
     }
-  };
+  }, []);
+
+  const pushPreviewUpdate = useCallback(() => {
+    if (!iframeRef.current || !iframeRef.current.contentWindow) return;
+    const parts = generatePreviewParts(state);
+    iframeRef.current.contentWindow.postMessage({ type: 'UPDATE_PREVIEW', ...parts }, '*');
+  }, [state]);
+
+  // Atualiza o iframe sem recarregar o documento (mantém posição de rolagem estável)
+  useEffect(() => {
+    if (!isLoadingDB && isAuthorized) {
+      pushPreviewUpdate();
+    }
+  }, [state.brands, state.activeBrandId, state.blocks, state.social, state.templateBgColor, isLoadingDB, isAuthorized, pushPreviewUpdate]);
+
+  // Escuta cliques nos blocos dentro do preview à direita e foca suavemente o bloco à esquerda
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'PREVIEW_BLOCK_CLICKED' && event.data.id) {
+        const blockId = String(event.data.id);
+        setEditorTab('blocks');
+        setSelectedBlockId(blockId);
+        requestAnimationFrame(() => {
+          setTimeout(() => {
+            const el = document.getElementById(`editor-block-${blockId}`);
+            if (el) {
+              el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+          }, 50);
+        });
+      }
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, []);
+
+  if (!previewShellRef.current) {
+    previewShellRef.current = generatePreviewShellHtml(state);
+  }
 
   const copyForGmail = async () => {
     try {
@@ -91,9 +338,9 @@ const App: React.FC = () => {
       const blobPlain = new Blob([html.replace(/<[^>]*>?/gm, '')], { type: 'text/plain' });
       const data = [new ClipboardItem({ 'text/html': blobHtml, 'text/plain': blobPlain })];
       await navigator.clipboard.write(data);
-      alert("Template copiado! Agora dê Ctrl+V no seu Gmail.");
-    } catch (err) {
-      alert("Houve um erro ao copiar.");
+      showToast('Template copiado! Dê Ctrl+V no corpo do Gmail.');
+    } catch {
+      showToast('Não foi possível copiar para o Gmail neste navegador.', 'warn');
     }
   };
 
@@ -101,69 +348,9 @@ const App: React.FC = () => {
     try {
       const html = generateEmailHtml(state);
       await navigator.clipboard.writeText(html);
-      alert("Código HTML copiado com sucesso! Você já pode colar na sua ferramenta de envio.");
-    } catch (err) {
-      alert("Erro ao copiar o código HTML.");
-    }
-  };
-
-  const handleLogout = () => {
-    if (window.confirm("Deseja sair do portal?")) {
-      localStorage.removeItem('easy_mailmkt_logged');
-      setIsAuthorized(false);
-    }
-  };
-
-  const handleNewTemplate = () => {
-    if (window.confirm("Isso limpará o editor atual. Deseja começar um novo template? (Seus modelos salvos na galeria não serão apagados)")) {
-      setState(prev => ({
-        ...prev,
-        blocks: INITIAL_BLOCKS,
-        subject: 'Nova Campanha'
-      }));
-    }
-  };
-
-  const handleSaveTemplate = () => {
-    const name = window.prompt("Como deseja chamar este modelo?");
-    if (!name) return;
-
-    const newSaved: SavedTemplate = {
-      id: Math.random().toString(36).substr(2, 9),
-      name: name,
-      createdAt: Date.now(),
-      subject: state.subject,
-      blocks: [...state.blocks],
-      templateBgColor: state.templateBgColor
-    };
-
-    setState(prev => ({
-      ...prev,
-      savedTemplates: [newSaved, ...prev.savedTemplates]
-    }));
-
-    alert("Modelo salvo com sucesso na sua galeria!");
-  };
-
-  const handleLoadTemplate = (template: SavedTemplate) => {
-    if (window.confirm(`Deseja carregar o modelo "${template.name}"? Isso substituirá o que está no editor agora.`)) {
-      setState(prev => ({
-        ...prev,
-        blocks: template.blocks,
-        subject: template.subject,
-        templateBgColor: template.templateBgColor
-      }));
-      setIsGalleryOpen(false);
-    }
-  };
-
-  const handleDeleteSavedTemplate = (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (window.confirm("Tem certeza que deseja excluir este modelo permanentemente?")) {
-      setState(prev => ({
-        ...prev,
-        savedTemplates: prev.savedTemplates.filter(t => t.id !== id)
-      }));
+      showToast('Código HTML copiado para a área de transferência!');
+    } catch {
+      showToast('Erro ao copiar o código HTML.', 'warn');
     }
   };
 
@@ -181,24 +368,385 @@ const App: React.FC = () => {
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
       }, 100);
-    } catch (err) {
-      console.error("Download failed", err);
-      alert("Houve um erro ao processar o download. Tente copiar o código HTML.");
+      showToast('Arquivo HTML baixado!');
+    } catch {
+      showToast('Erro ao processar o download.', 'warn');
     }
+  };
+
+  const handleNewTemplate = () => {
+    if (window.confirm('Iniciar um novo rascunho? (Seus modelos e rascunhos salvos não serão apagados)')) {
+      setState(prev => ({
+        ...prev,
+        activeTemplateId: null,
+        activeTemplateName: 'Novo Rascunho',
+        activeTemplateStatus: 'draft',
+        blocks: INITIAL_BLOCKS,
+        subject: 'Nova Campanha'
+      }));
+      showToast('Novo rascunho iniciado.');
+    }
+  };
+
+  const openSaveModal = (asCopy = false) => {
+    if (state.activeTemplateId && !asCopy) {
+      // Atualiza o modelo/rascunho aberto diretamente
+      const now = Date.now();
+      let savedItem: SavedTemplate | null = null;
+      setState(prev => {
+        const nextTemplates = prev.savedTemplates.map(t => {
+          if (t.id !== prev.activeTemplateId) return t;
+          savedItem = {
+            ...t,
+            name: prev.activeTemplateName || t.name,
+            clientId: prev.activeBrandId,
+            status: prev.activeTemplateStatus,
+            subject: prev.subject,
+            blocks: [...prev.blocks],
+            templateBgColor: prev.templateBgColor,
+            updatedAt: now
+          };
+          return savedItem;
+        });
+        return { ...prev, savedTemplates: nextTemplates };
+      });
+      if (cloudReady && savedItem) {
+        upsertTemplateToCloud(savedItem, cloudTemplateIdsRef.current)
+          .then(() => showToast('Salvo na pasta e sincronizado no Firebase!'))
+          .catch(err => {
+            if (String(err?.message).includes('PAYLOAD_TOO_LARGE')) {
+              showToast('Salvo localmente! (Imagens muito pesadas para a nuvem — use URL para GIFs grandes)', 'warn');
+            } else {
+              showToast('Salvo localmente no aparelho.', 'warn');
+            }
+          });
+      } else {
+        showToast('Alterações salvas!');
+      }
+      return;
+    }
+
+    setSaveNameInput(state.activeTemplateName && state.activeTemplateName !== 'Sem título' ? state.activeTemplateName : state.subject || 'Campanha');
+    setSaveStatusInput(state.activeTemplateStatus || 'draft');
+    setSaveClientInput(state.activeBrandId);
+    setIsSaveModalOpen(true);
+  };
+
+  const confirmSaveModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = saveNameInput.trim();
+    if (!cleanName) return;
+
+    const now = Date.now();
+    const newId = 'tpl_' + Math.random().toString(36).slice(2, 11);
+    const newSaved: SavedTemplate = {
+      id: newId,
+      name: cleanName,
+      clientId: saveClientInput,
+      status: saveStatusInput,
+      createdAt: now,
+      updatedAt: now,
+      subject: state.subject,
+      blocks: [...state.blocks],
+      templateBgColor: state.templateBgColor
+    };
+
+    const targetBrand = state.brands.find(b => b.id === saveClientInput) || state.brands[0];
+
+    setState(prev => ({
+      ...prev,
+      activeBrandId: saveClientInput,
+      activeTemplateId: newId,
+      activeTemplateName: cleanName,
+      activeTemplateStatus: saveStatusInput,
+      social: targetBrand?.social || prev.social,
+      savedTemplates: [newSaved, ...prev.savedTemplates]
+    }));
+
+    setIsSaveModalOpen(false);
+
+    if (cloudReady) {
+      try {
+        if (targetBrand) {
+          await upsertBrandToCloud({ ...targetBrand, social: state.social }, cloudBrandIdsRef.current);
+        }
+        await upsertTemplateToCloud(newSaved, cloudTemplateIdsRef.current);
+        showToast(`${saveStatusInput === 'draft' ? 'Rascunho' : 'Modelo'} salvo na pasta "${targetBrand?.name}"!`);
+      } catch (err: any) {
+        if (String(err?.message).includes('PAYLOAD_TOO_LARGE')) {
+          showToast('Salvo no aparelho! (Arquivo excede 900KB do Firestore — prefira URL para GIFs grandes)', 'warn');
+        } else {
+          showToast('Salvo localmente no aparelho.', 'warn');
+        }
+      }
+    } else {
+      showToast(`${saveStatusInput === 'draft' ? 'Rascunho' : 'Modelo'} salvo localmente!`);
+    }
+  };
+
+  const handleLoadTemplate = (template: SavedTemplate) => {
+    const clientBrand = state.brands.find(b => b.id === template.clientId);
+    setState(prev => ({
+      ...prev,
+      activeBrandId: clientBrand ? clientBrand.id : prev.activeBrandId,
+      activeTemplateId: template.id,
+      activeTemplateName: template.name,
+      activeTemplateStatus: template.status || 'draft',
+      social: clientBrand?.social || prev.social,
+      blocks: template.blocks,
+      subject: template.subject,
+      templateBgColor: template.templateBgColor
+    }));
+    setIsGalleryOpen(false);
+    showToast(`Editando "${template.name}"`);
+  };
+
+  const handleToggleTemplateStatusInGallery = async (template: SavedTemplate, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const nextStatus: TemplateStatus = template.status === 'ready' ? 'draft' : 'ready';
+    const updated: SavedTemplate = { ...template, status: nextStatus, updatedAt: Date.now() };
+    setState(prev => ({
+      ...prev,
+      activeTemplateStatus: prev.activeTemplateId === template.id ? nextStatus : prev.activeTemplateStatus,
+      savedTemplates: prev.savedTemplates.map(t => (t.id === template.id ? updated : t))
+    }));
+    if (cloudReady) {
+      upsertTemplateToCloud(updated, cloudTemplateIdsRef.current).catch(() => {});
+    }
+  };
+
+  const handleDeleteSavedTemplate = async (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!window.confirm('Tem certeza que deseja excluir este modelo permanentemente?')) return;
+    setState(prev => ({
+      ...prev,
+      activeTemplateId: prev.activeTemplateId === id ? null : prev.activeTemplateId,
+      savedTemplates: prev.savedTemplates.filter(t => t.id !== id)
+    }));
+    if (cloudReady) {
+      deleteTemplateFromCloud(id).catch(() => {});
+    }
+    showToast('Modelo excluído.');
+  };
+
+  const handleCreateBrand = async (newBrand: BrandSettings, previousBrand?: BrandSettings) => {
+    showToast(`Pasta "${newBrand.name}" criada! Seus clientes anteriores continuam salvos.`);
+    if (cloudReady) {
+      if (previousBrand) {
+        upsertBrandToCloud(
+          { ...previousBrand, name: previousBrand.name.trim() || 'Cliente sem nome' },
+          cloudBrandIdsRef.current
+        ).catch(() => {});
+      }
+      upsertBrandToCloud(newBrand, cloudBrandIdsRef.current).catch(() => {});
+    }
+  };
+
+  const handleSaveBrand = async () => {
+    const activeBrand = state.brands.find(b => b.id === state.activeBrandId) || state.brands[0];
+    if (!activeBrand) return;
+    const cleanName = activeBrand.name.trim() || 'Cliente sem nome';
+    const updatedBrand: BrandSettings = {
+      ...activeBrand,
+      name: cleanName,
+      social: state.social
+    };
+
+    const nextBrands = state.brands.map(b => (b.id === updatedBrand.id ? updatedBrand : b));
+    setState(prev => ({
+      ...prev,
+      brands: nextBrands
+    }));
+    await saveAppState({ ...state, brands: nextBrands });
+
+    if (cloudReady) {
+      try {
+        await upsertBrandToCloud(updatedBrand, cloudBrandIdsRef.current);
+        setCloudSetupHint(null);
+        showToast(`Dados de "${cleanName}" salvos no dispositivo e no Firebase!`);
+      } catch (err: any) {
+        if (String(err?.message).includes('PAYLOAD_TOO_LARGE')) {
+          showToast(`"${cleanName}" salvo no aparelho! (Banner/logo excede 900KB do Firestore — prefira URL)`, 'warn');
+        } else if (String(err?.message).includes('Missing or insufficient permissions')) {
+          setCloudSetupHint('As regras do Firestore bloquearam a gravação. Cole e publique as regras atualizadas em Firestore Database → Rules no Firebase Console.');
+          showToast(`"${cleanName}" salvo no aparelho (sem permissão no Firebase).`, 'warn');
+        } else {
+          showToast(`"${cleanName}" salvo localmente no aparelho.`, 'warn');
+        }
+      }
+    } else {
+      showToast(`Dados de "${cleanName}" salvos!`);
+    }
+  };
+
+  const handleDeleteBrand = async (brandId: string) => {
+    const emptySocial = { instagram: '', facebook: '', tiktok: '', whatsapp: '', youtube: '', linkedin: '', spotify: '', website: '' };
+    if (state.brands.length <= 1) {
+      const freshBrand: BrandSettings = {
+        ...DEFAULT_BRAND,
+        id: 'cli_' + Math.random().toString(36).slice(2, 10),
+        name: 'Minha Marca',
+        logoUrl: '',
+        logoWidth: 160,
+        bannerUrl: '',
+        bannerGifUrl: '',
+        social: emptySocial
+      };
+      setState(prev => ({
+        ...prev,
+        brands: [freshBrand],
+        activeBrandId: freshBrand.id,
+        social: emptySocial
+      }));
+      cloudBrandIdsRef.current.delete(brandId);
+      if (cloudReady) {
+        deleteBrandFromCloud(brandId).catch(() => {});
+      }
+      showToast('Pasta limpa e reiniciada.');
+      return;
+    }
+
+    const remaining = state.brands.filter(b => b.id !== brandId);
+    const fallback = remaining[0];
+    setState(prev => ({
+      ...prev,
+      brands: remaining,
+      activeBrandId: prev.activeBrandId === brandId ? fallback.id : prev.activeBrandId,
+      social: prev.activeBrandId === brandId ? (fallback.social || emptySocial) : prev.social
+    }));
+    cloudBrandIdsRef.current.delete(brandId);
+    if (cloudReady) {
+      deleteBrandFromCloud(brandId).catch(() => {});
+    }
+    showToast('Pasta de cliente removida.');
+  };
+
+  const handleTestCloudSync = async () => {
+    await syncFromCloud();
+    const activeBrand = state.brands.find(b => b.id === state.activeBrandId) || state.brands[0];
+    if (!activeBrand) return;
+    try {
+      await upsertBrandToCloud(
+        { ...activeBrand, name: activeBrand.name.trim() || 'Cliente sem nome', social: state.social },
+        cloudBrandIdsRef.current
+      );
+      setCloudSetupHint(null);
+      setCloudReady(true);
+      showToast('Firebase conectado e salvando normalmente!');
+    } catch (err: any) {
+      if (String(err?.message || '').includes('Missing or insufficient permissions')) {
+        setCloudSetupHint('As regras do Firestore ainda estão bloqueando a gravação. Verifique se você clicou em "Publicar" em Firestore Database → Regras.');
+        showToast('Ainda sem permissão de gravação no Firestore.', 'warn');
+      }
+    }
+  };
+
+  const handleQuickSwitchClient = (brandId: string) => {
+    const brand = state.brands.find(b => b.id === brandId);
+    if (!brand) return;
+    setState(prev => ({
+      ...prev,
+      brands: prev.brands.map(b => b.id === prev.activeBrandId ? { ...b, social: prev.social } : b),
+      activeBrandId: brand.id,
+      social: {
+        instagram: brand.social?.instagram || '',
+        facebook: brand.social?.facebook || '',
+        tiktok: brand.social?.tiktok || '',
+        whatsapp: brand.social?.whatsapp || '',
+        youtube: brand.social?.youtube || '',
+        linkedin: brand.social?.linkedin || '',
+        spotify: brand.social?.spotify || '',
+        website: brand.social?.website || ''
+      }
+    }));
+  };
+
+  const filteredTemplates = state.savedTemplates.filter(t => {
+    if (galleryStatusFilter !== 'all' && (t.status || 'draft') !== galleryStatusFilter) return false;
+    if (galleryClientFilter !== 'all' && (t.clientId || 'default') !== galleryClientFilter) return false;
+    if (gallerySearch.trim()) {
+      const q = gallerySearch.toLowerCase();
+      if (!t.name.toLowerCase().includes(q) && !t.subject.toLowerCase().includes(q)) return false;
+    }
+    return true;
+  });
+
+  const draftCount = state.savedTemplates.filter(t => (t.status || 'draft') === 'draft').length;
+  const readyCount = state.savedTemplates.filter(t => t.status === 'ready').length;
+
+  const BLOCK_LABELS: Record<string, string> = {
+    text: 'Texto',
+    image: 'Imagem / GIF',
+    button: 'Botão CTA',
+    list: 'Lista',
+    quote: 'Citação',
+    imageText: 'Imagem + Texto',
+    card: 'Card Colorido',
+    cardsGrid: 'Grade de Cards'
+  };
+
+  const selectedBlockIndex = selectedBlockId ? state.blocks.findIndex(b => b.id === selectedBlockId) : -1;
+  const selectedBlock = selectedBlockIndex !== -1 ? state.blocks[selectedBlockIndex] : null;
+
+  const handleSelectedBlockMove = (direction: 'up' | 'down') => {
+    if (!selectedBlockId) return;
+    setState(prev => {
+      const idx = prev.blocks.findIndex(b => b.id === selectedBlockId);
+      if (idx === -1) return prev;
+      if (direction === 'up' && idx === 0) return prev;
+      if (direction === 'down' && idx === prev.blocks.length - 1) return prev;
+      const next = [...prev.blocks];
+      const target = direction === 'up' ? idx - 1 : idx + 1;
+      [next[idx], next[target]] = [next[target], next[idx]];
+      return { ...prev, blocks: next };
+    });
+    setTimeout(() => scrollToBlock(selectedBlockId), 60);
+  };
+
+  const handleSelectedBlockDuplicate = () => {
+    if (!selectedBlock) return;
+    const copy = {
+      ...JSON.parse(JSON.stringify(selectedBlock)),
+      id: 'blk_' + Math.random().toString(36).slice(2, 10)
+    };
+    setState(prev => {
+      const idx = prev.blocks.findIndex(b => b.id === selectedBlock.id);
+      if (idx === -1) return prev;
+      const next = [...prev.blocks];
+      next.splice(idx + 1, 0, copy);
+      return { ...prev, blocks: next };
+    });
+    setSelectedBlockId(copy.id);
+    setTimeout(() => scrollToBlock(copy.id), 60);
+    showToast('Bloco duplicado!');
+  };
+
+  const handleSelectedBlockDelete = () => {
+    if (!selectedBlockId) return;
+    const deletedId = selectedBlockId;
+    setState(prev => ({
+      ...prev,
+      blocks: prev.blocks.filter(b => b.id !== deletedId)
+    }));
+    setSelectedBlockId(null);
+    if (iframeRef.current?.contentWindow) {
+      iframeRef.current.contentWindow.postMessage({ type: 'SCROLL_TO_BLOCK', id: null }, '*');
+    }
+    showToast('Bloco removido!');
   };
 
   if (isLoadingDB) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-brand-bg">
         <div className="relative">
-          <img 
-            src="https://i.ibb.co/H3YgGbD/patitour-2026-01-27-T100554-149.png" 
-            alt="Loading" 
-            className="w-20 h-20 animate-pulse opacity-50" 
+          <img
+            src="https://raw.githubusercontent.com/easybyzcreator/imagens/51484184e88200f6a6c17ba6fe2b1e5df24f25ba/logo%20easy%20byz%20-%20fundo%20transparente.png"
+            alt="Carregando"
+            className="w-20 h-20 object-contain opacity-80"
           />
-          <div className="absolute inset-0 border-4 border-brand-green/20 border-t-brand-green rounded-full animate-spin"></div>
+          <div className="mt-6 w-8 h-8 mx-auto border-2 border-brand-green/20 border-t-brand-green rounded-full animate-spin" />
         </div>
-        <p className="mt-8 text-[10px] font-black uppercase tracking-[0.4em] text-gray-500 animate-pulse">Sincronizando Banco de Dados...</p>
+        <p className="mt-4 text-xs font-semibold tracking-wider text-gray-400">Carregando estúdio...</p>
       </div>
     );
   }
@@ -206,66 +754,54 @@ const App: React.FC = () => {
   if (!isAuthorized) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-brand-bg relative overflow-hidden p-6">
-        {/* Glow Effects */}
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[60%] h-[60%] bg-brand-green/10 blur-[120px] rounded-full pointer-events-none" />
-        
-        <div className="w-full max-w-sm z-10 flex flex-col items-center space-y-10">
-          <div className="text-center space-y-4">
-            <img 
-              src="https://i.ibb.co/H3YgGbD/patitour-2026-01-27-T100554-149.png" 
-              alt="Logo EBC" 
-              className="w-24 h-24 mx-auto drop-shadow-2xl mb-2" 
+        <div className="w-full max-w-sm z-10 flex flex-col items-center space-y-8">
+          <div className="text-center space-y-3">
+            <img
+              src="https://raw.githubusercontent.com/easybyzcreator/imagens/51484184e88200f6a6c17ba6fe2b1e5df24f25ba/logo%20easy%20byz%20-%20fundo%20transparente.png"
+              alt="Logo EASY MAILMKT"
+              className="w-24 h-24 object-contain mx-auto"
             />
-            <div className="space-y-1">
-              <h1 className="text-5xl font-black tracking-tighter uppercase leading-none">
+            <div>
+              <h1 className="text-4xl font-extrabold tracking-tight uppercase leading-none">
                 EASY <span className="bg-gradient-to-r from-brand-green to-brand-blue bg-clip-text text-transparent italic">MAILMKT</span>
               </h1>
-              <p className="text-gray-500 text-[10px] font-black uppercase tracking-[0.4em]">Studio Inteligente de Campanhas</p>
+              <p className="text-gray-400 text-xs font-medium mt-2">Studio de Campanhas & Templates</p>
             </div>
           </div>
 
-          <form 
-            onSubmit={handleLogin} 
-            className="w-full bg-[#0D2531]/80 border border-white/10 backdrop-blur-xl p-8 rounded-[40px] shadow-2xl space-y-8"
+          <form
+            onSubmit={handleLogin}
+            className="w-full bg-[#0D2330] border border-white/10 p-7 rounded-2xl shadow-xl space-y-5"
           >
-            <div className="space-y-4">
-              <label className="text-[10px] font-black uppercase tracking-widest text-brand-green flex justify-center">
-                Chave de Acesso (Gemini API)
+            <div className="space-y-2">
+              <label className="text-xs font-semibold text-gray-300 block text-center">
+                Senha de Acesso
               </label>
-              <input 
+              <input
                 type="password"
+                inputMode="numeric"
                 required
-                placeholder="Cole sua chave aqui..."
-                value={loginKey}
-                onChange={(e) => setLoginKey(e.target.value)}
-                className="w-full bg-black/40 border border-brand-green/30 p-5 rounded-2xl text-xs outline-none focus:border-brand-green transition-all text-white text-center placeholder:text-gray-700"
+                placeholder="Digite a senha..."
+                value={loginPin}
+                onChange={e => {
+                  setLoginPin(e.target.value);
+                  setLoginError('');
+                }}
+                className="w-full bg-brand-bg border border-white/15 px-4 py-3.5 rounded-xl text-base outline-none focus:border-brand-green transition-colors text-white text-center tracking-[0.35em] font-mono placeholder:tracking-normal placeholder:text-gray-600"
               />
+              {loginError && (
+                <p className="text-xs text-red-400 text-center font-medium">{loginError}</p>
+              )}
             </div>
 
-            <button 
-              type="submit" 
-              className="w-full bg-brand-green text-black font-black uppercase py-5 rounded-2xl shadow-xl shadow-brand-green/20 hover:scale-[1.02] active:scale-95 transition-all text-xs tracking-widest"
+            <button
+              type="submit"
+              disabled={isLoggingIn}
+              className="w-full bg-brand-green text-black font-bold py-3.5 rounded-xl hover:bg-white transition-colors text-sm disabled:opacity-60"
             >
-              Entrar no Portal
+              {isLoggingIn ? 'Entrando...' : 'Entrar no Portal'}
             </button>
           </form>
-
-          <div className="space-y-8 text-center px-4">
-            <p className="text-[11px] text-gray-500 font-medium leading-relaxed max-w-[280px] mx-auto">
-              O acesso exige a chave de API para desbloquear a <span className="text-brand-green font-bold uppercase">Inteligência Artificial</span>, garantindo que você crie campanhas persuasivas sem custos adicionais.
-            </p>
-            
-            <div className="flex flex-col items-center gap-3 pt-4 border-t border-white/5">
-              <p className="text-[9px] text-gray-600 font-black uppercase tracking-widest">Ainda não tem uma chave?</p>
-              <a 
-                href="https://aistudio.google.com/app/apikey" 
-                target="_blank" 
-                className="text-[11px] text-white font-bold underline decoration-brand-green underline-offset-8 hover:text-brand-green transition-colors"
-              >
-                Obter minha chave gratuita no Google AI Studio
-              </a>
-            </div>
-          </div>
         </div>
       </div>
     );
@@ -273,244 +809,548 @@ const App: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-brand-bg text-white font-sans overflow-x-hidden relative">
-      <header className="sticky top-0 z-50 bg-brand-bg/95 backdrop-blur-md border-b border-white/10 py-3 px-4 md:px-8 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <img src="https://i.ibb.co/H3YgGbD/patitour-2026-01-27-T100554-149.png" alt="Logo" className="w-10 h-10" />
-          <h1 className="text-xl font-black tracking-tighter uppercase leading-none hidden sm:block">
-            EASY <span className="bg-gradient-to-r from-brand-green to-brand-blue bg-clip-text text-transparent italic">MAILMKT</span>
-          </h1>
+      {/* Toast não-bloqueante */}
+      {toastMessage && (
+        <div className={`fixed bottom-5 right-5 z-[120] px-4 py-3 rounded-xl border text-xs font-semibold shadow-2xl transition-all ${
+          toastMessage.type === 'warn'
+            ? 'bg-amber-950/95 border-amber-400/40 text-amber-100'
+            : 'bg-[#0D2330]/95 border-brand-green/50 text-white'
+        }`}>
+          {toastMessage.text}
+        </div>
+      )}
+
+      {/* Header limpo com filtros de Pasta + Rascunhos + Ações */}
+      <header className="sticky top-0 z-50 bg-brand-bg/95 backdrop-blur-md border-b border-white/10 py-3 px-4 md:px-6 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <img src="https://raw.githubusercontent.com/easybyzcreator/imagens/51484184e88200f6a6c17ba6fe2b1e5df24f25ba/logo%20easy%20byz%20-%20fundo%20transparente.png" alt="Logo" className="w-10 h-10 object-contain" />
+          <span className="text-lg font-extrabold tracking-tight uppercase whitespace-nowrap">
+            EASY <span className="bg-gradient-to-r from-brand-green to-brand-blue bg-clip-text text-transparent italic pr-1">MAILMKT</span>
+          </span>
+
+          <div className="hidden md:flex items-center gap-2 ml-3 pl-3 border-l border-white/10">
+            <span className="text-[11px] text-gray-400">Pasta:</span>
+            <select
+              value={state.activeBrandId}
+              onChange={e => handleQuickSwitchClient(e.target.value)}
+              className="bg-[#0D2330] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white outline-none focus:border-brand-blue max-w-[170px]"
+            >
+              {state.brands.map(b => (
+                <option key={b.id} value={b.id}>{b.name.trim() || 'Cliente sem nome'}</option>
+              ))}
+            </select>
+          </div>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <button onClick={handleNewTemplate} className="px-3 py-2 rounded-xl text-[10px] font-black uppercase text-brand-green hover:bg-brand-green/10 transition-all border border-brand-green/20">+ Novo</button>
-          <button onClick={() => setIsGalleryOpen(true)} className="px-3 py-2 rounded-xl text-[10px] font-black uppercase text-brand-blue hover:bg-brand-blue/10 transition-all border border-brand-blue/20">📂 Meus Modelos</button>
-          <button onClick={handleSaveTemplate} className="px-3 py-2 rounded-xl text-[10px] font-black uppercase text-white hover:bg-white/10 transition-all border border-white/10">💾 Salvar Atual</button>
-          <div className="w-px h-6 bg-white/10 mx-1 hidden sm:block"></div>
-          <button onClick={copyForGmail} className="px-3 py-2 rounded-xl text-[10px] font-black uppercase text-white hover:bg-white/5 transition-all">Copiar Gmail</button>
-          <button onClick={copyRawHtml} className="px-3 py-2 rounded-xl text-[10px] font-black uppercase text-brand-blue hover:bg-brand-blue/10 transition-all border border-brand-blue/20">Código HTML</button>
-          <button onClick={handleDownload} className="bg-brand-blue text-black px-6 py-2.5 rounded-xl text-[11px] font-black uppercase transition-all shadow-lg shadow-brand-blue/20 active:scale-95">Baixar</button>
-          <button onClick={handleLogout} className="p-2.5 rounded-xl text-red-400 hover:bg-red-500/10 transition-all ml-2" title="Sair">
+          <button
+            onClick={handleNewTemplate}
+            className="px-3 py-2 rounded-xl text-xs font-bold text-brand-green hover:bg-brand-green/10 transition-colors border border-brand-green/25 whitespace-nowrap"
+          >
+            + Novo
+          </button>
+
+          <button
+            onClick={() => {
+              setGalleryStatusFilter('draft');
+              setGalleryClientFilter('all');
+              setIsGalleryOpen(true);
+            }}
+            className="px-3 py-2 rounded-xl text-xs font-bold text-amber-300 hover:bg-amber-400/10 transition-colors border border-amber-400/25 whitespace-nowrap tabular-nums"
+          >
+            Rascunhos ({draftCount})
+          </button>
+
+          <button
+            onClick={() => {
+              setGalleryStatusFilter('all');
+              setGalleryClientFilter('all');
+              setIsGalleryOpen(true);
+            }}
+            className="px-3 py-2 rounded-xl text-xs font-bold text-brand-blue hover:bg-brand-blue/10 transition-colors border border-brand-blue/25 whitespace-nowrap tabular-nums"
+          >
+            Pastas ({state.savedTemplates.length})
+          </button>
+
+          <button
+            onClick={() => openSaveModal(false)}
+            className="px-3 py-2 rounded-xl text-xs font-bold text-white bg-white/10 hover:bg-white/15 transition-colors border border-white/15 whitespace-nowrap"
+          >
+            {state.activeTemplateId ? 'Salvar' : 'Salvar Modelo'}
+          </button>
+
+          {state.activeTemplateId && (
+            <button
+              onClick={() => openSaveModal(true)}
+              className="px-2.5 py-2 rounded-xl text-xs font-semibold text-gray-300 hover:bg-white/10 transition-colors whitespace-nowrap"
+              title="Salvar como uma nova cópia"
+            >
+              Salvar Como
+            </button>
+          )}
+
+          <div className="w-px h-5 bg-white/10 mx-1 hidden sm:block" />
+
+          <button
+            onClick={copyForGmail}
+            className="px-3 py-2 rounded-xl text-xs font-bold text-white hover:bg-white/10 transition-colors whitespace-nowrap"
+          >
+            Copiar Gmail
+          </button>
+          <button
+            onClick={copyRawHtml}
+            className="px-3 py-2 rounded-xl text-xs font-bold text-brand-blue hover:bg-brand-blue/10 transition-colors border border-brand-blue/25 whitespace-nowrap"
+          >
+            HTML
+          </button>
+          <button
+            onClick={handleDownload}
+            className="bg-brand-blue text-black px-4 py-2 rounded-xl text-xs font-extrabold hover:bg-white transition-colors whitespace-nowrap"
+          >
+            Baixar
+          </button>
+
+          <button
+            onClick={() => setIsHelpOpen(true)}
+            className="px-2.5 py-2 rounded-xl text-xs font-bold text-gray-400 hover:text-white hover:bg-white/10 transition-colors"
+            title="Instruções de Uso"
+          >
+            ?
+          </button>
+
+          <button
+            onClick={handleLogout}
+            className="p-2 rounded-xl text-red-400 hover:bg-red-500/10 transition-colors"
+            title="Sair"
+          >
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
           </button>
         </div>
       </header>
 
-      {/* Gallery Modal */}
+      {/* Aviso de configuração do Firebase Console caso regras ou auth anônima ainda não estejam ativas */}
+      {cloudSetupHint && (
+        <div className="bg-amber-500/10 border-b border-amber-400/25 px-4 py-2.5 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-3">
+          <span>{cloudSetupHint}</span>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <button
+              type="button"
+              onClick={handleTestCloudSync}
+              className="px-3 py-1 rounded-lg bg-amber-400 text-black font-bold hover:bg-white transition-colors"
+            >
+              Testar agora
+            </button>
+            <button type="button" onClick={() => setCloudSetupHint(null)} className="text-amber-300 font-bold px-2 hover:text-white">Fechar</button>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Salvar / Novo Rascunho em Pasta de Cliente */}
+      {isSaveModalOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setIsSaveModalOpen(false)} />
+          <form
+            onSubmit={confirmSaveModal}
+            className="bg-[#0D2330] border border-white/15 w-full max-w-md rounded-2xl p-6 relative z-10 space-y-5 shadow-2xl"
+          >
+            <div className="flex justify-between items-center">
+              <h2 className="text-lg font-extrabold text-white">Salvar na Pasta</h2>
+              <button type="button" onClick={() => setIsSaveModalOpen(false)} className="text-gray-400 hover:text-white text-xl leading-none">×</button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs text-gray-400 block mb-1">Nome do Modelo / Campanha</label>
+                <input
+                  type="text"
+                  required
+                  value={saveNameInput}
+                  onChange={e => setSaveNameInput(e.target.value)}
+                  className="w-full bg-brand-bg border border-white/15 px-3 py-2.5 rounded-xl text-sm text-white outline-none focus:border-brand-green"
+                  placeholder="Ex: Promoção de Verão"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs text-gray-400 block mb-1">Pasta do Cliente</label>
+                <select
+                  value={saveClientInput}
+                  onChange={e => setSaveClientInput(e.target.value)}
+                  className="w-full bg-brand-bg border border-white/15 px-3 py-2.5 rounded-xl text-sm text-white outline-none focus:border-brand-blue"
+                >
+                  {state.brands.map(b => (
+                    <option key={b.id} value={b.id}>{b.name.trim() || 'Cliente sem nome'}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="text-xs text-gray-400 block mb-1">Situação</label>
+                <div className="grid grid-cols-2 gap-2 bg-brand-bg p-1 rounded-xl border border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setSaveStatusInput('draft')}
+                    className={`py-2 rounded-lg text-xs font-bold transition-colors ${saveStatusInput === 'draft' ? 'bg-amber-400 text-black' : 'text-gray-400 hover:text-white'}`}
+                  >
+                    Rascunho
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSaveStatusInput('ready')}
+                    className={`py-2 rounded-lg text-xs font-bold transition-colors ${saveStatusInput === 'ready' ? 'bg-brand-green text-black' : 'text-gray-400 hover:text-white'}`}
+                  >
+                    Finalizado
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setIsSaveModalOpen(false)} className="px-4 py-2 rounded-xl text-xs font-bold text-gray-400 hover:text-white">Cancelar</button>
+              <button type="submit" className="px-5 py-2.5 rounded-xl text-xs font-extrabold bg-brand-green text-black hover:bg-white transition-colors">
+                Salvar Agora
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Biblioteca organizada por Pastas de Clientes e Rascunhos */}
       {isGalleryOpen && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setIsGalleryOpen(false)}></div>
-          <div className="bg-[#0A1E29] border border-white/10 w-full max-w-2xl max-h-[80vh] rounded-[40px] shadow-2xl relative z-10 flex flex-col overflow-hidden">
-            <div className="p-8 border-b border-white/10 flex justify-between items-center">
+          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setIsGalleryOpen(false)} />
+          <div className="bg-[#0A1E29] border border-white/15 w-full max-w-3xl max-h-[85vh] rounded-3xl shadow-2xl relative z-10 flex flex-col overflow-hidden">
+            <div className="p-6 border-b border-white/10 flex justify-between items-center gap-4">
               <div>
-                <h2 className="text-2xl font-black uppercase tracking-tighter">Minha <span className="text-brand-blue">Biblioteca</span></h2>
-                <p className="text-[10px] text-gray-500 uppercase font-black tracking-widest mt-1">Seus modelos salvos de forma segura</p>
+                <h2 className="text-xl font-extrabold text-white">Pastas de Clientes & Rascunhos</h2>
+                <p className="text-xs text-gray-400 mt-0.5 tabular-nums">
+                  {readyCount} finalizados · {draftCount} rascunhos {cloudReady ? '· Sincronizado com Firebase' : '· Salvo neste dispositivo'}
+                </p>
               </div>
-              <button onClick={() => setIsGalleryOpen(false)} className="p-2 hover:bg-white/5 rounded-full transition-all text-gray-500 hover:text-white">
-                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+              <button onClick={() => setIsGalleryOpen(false)} className="p-2 hover:bg-white/10 rounded-full text-gray-400 hover:text-white">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
               </button>
             </div>
-            
-            <div className="flex-1 overflow-y-auto p-6 space-y-4 custom-scrollbar">
-              {state.savedTemplates.length === 0 ? (
-                <div className="py-20 text-center space-y-4">
-                  <div className="w-16 h-16 bg-white/5 rounded-full flex items-center justify-center mx-auto text-gray-700">📂</div>
-                  <p className="text-gray-500 text-sm font-medium">Você ainda não salvou nenhum modelo.</p>
+
+            {/* Filtros da Biblioteca */}
+            <div className="px-6 py-4 bg-black/20 border-b border-white/10 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-1 bg-brand-bg p-1 rounded-xl border border-white/10">
+                  <button
+                    onClick={() => setGalleryStatusFilter('all')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${galleryStatusFilter === 'all' ? 'bg-white text-black' : 'text-gray-400 hover:text-white'}`}
+                  >
+                    Todos
+                  </button>
+                  <button
+                    onClick={() => setGalleryStatusFilter('draft')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${galleryStatusFilter === 'draft' ? 'bg-amber-400 text-black' : 'text-gray-400 hover:text-white'}`}
+                  >
+                    Rascunhos
+                  </button>
+                  <button
+                    onClick={() => setGalleryStatusFilter('ready')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${galleryStatusFilter === 'ready' ? 'bg-brand-green text-black' : 'text-gray-400 hover:text-white'}`}
+                  >
+                    Finalizados
+                  </button>
+                </div>
+
+                <input
+                  type="search"
+                  value={gallerySearch}
+                  onChange={e => setGallerySearch(e.target.value)}
+                  placeholder="Buscar modelo ou assunto..."
+                  className="flex-1 min-w-[200px] bg-brand-bg border border-white/10 px-3 py-2 rounded-xl text-xs text-white outline-none focus:border-brand-blue"
+                />
+              </div>
+
+              {/* Pastas por Cliente */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 custom-scrollbar">
+                <button
+                  onClick={() => setGalleryClientFilter('all')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap border transition-colors ${
+                    galleryClientFilter === 'all'
+                      ? 'bg-brand-blue text-black border-brand-blue'
+                      : 'bg-white/5 text-gray-300 border-white/10 hover:border-white/25'
+                  }`}
+                >
+                  Todas as Pastas
+                </button>
+                {state.brands.map(brand => {
+                  const count = state.savedTemplates.filter(t => (t.clientId || 'default') === brand.id).length;
+                  return (
+                    <button
+                      key={brand.id}
+                      onClick={() => setGalleryClientFilter(brand.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap border transition-colors tabular-nums ${
+                        galleryClientFilter === brand.id
+                          ? 'bg-brand-blue text-black border-brand-blue'
+                          : 'bg-white/5 text-gray-300 border-white/10 hover:border-white/25'
+                      }`}
+                    >
+                      {brand.name.trim() || 'Cliente sem nome'} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-3 custom-scrollbar">
+              {filteredTemplates.length === 0 ? (
+                <div className="py-16 text-center space-y-3">
+                  <p className="text-gray-400 text-sm font-medium">Nenhum modelo encontrado nesta pasta/filtro.</p>
+                  <button
+                    onClick={() => {
+                      setIsGalleryOpen(false);
+                      openSaveModal(true);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-brand-green text-black text-xs font-bold"
+                  >
+                    Salvar Campanha Atual aqui
+                  </button>
                 </div>
               ) : (
-                state.savedTemplates.map(template => (
-                  <div 
-                    key={template.id} 
-                    onClick={() => handleLoadTemplate(template)}
-                    className="group bg-white/5 border border-white/5 p-5 rounded-3xl hover:border-brand-blue/30 hover:bg-white/[0.08] transition-all cursor-pointer flex items-center justify-between"
-                  >
-                    <div className="flex items-center gap-5">
-                      <div className="w-12 h-12 bg-brand-blue/10 rounded-2xl flex items-center justify-center text-brand-blue">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-                      </div>
-                      <div>
-                        <h4 className="font-bold text-white group-hover:text-brand-blue transition-colors">{template.name}</h4>
-                        <div className="flex items-center gap-3 mt-1">
-                          <span className="text-[9px] text-gray-500 uppercase font-black">{new Date(template.createdAt).toLocaleDateString()}</span>
-                          <span className="w-1 h-1 bg-gray-700 rounded-full"></span>
-                          <span className="text-[9px] text-gray-500 uppercase font-black truncate max-w-[150px]">{template.subject}</span>
+                filteredTemplates.map(template => {
+                  const clientName = state.brands.find(b => b.id === template.clientId)?.name || 'Minha Marca';
+                  const isDraft = (template.status || 'draft') === 'draft';
+                  return (
+                    <div
+                      key={template.id}
+                      onClick={() => handleLoadTemplate(template)}
+                      className="group bg-white/[0.04] border border-white/10 p-4 rounded-2xl hover:border-brand-blue/40 hover:bg-white/[0.07] transition-all cursor-pointer flex items-center justify-between gap-4"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2">
+                          <h4 className="font-bold text-sm text-white group-hover:text-brand-blue transition-colors truncate">
+                            {template.name}
+                          </h4>
+                          <span className={`text-[11px] font-bold ${isDraft ? 'text-amber-300' : 'text-brand-green'}`}>
+                            {isDraft ? 'Rascunho' : 'Finalizado'}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400 tabular-nums">
+                          <span>{clientName}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{new Date(template.updatedAt || template.createdAt).toLocaleDateString('pt-BR')}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate max-w-[240px]">{template.subject}</span>
                         </div>
                       </div>
+
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        <button
+                          onClick={e => handleToggleTemplateStatusInGallery(template, e)}
+                          className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white/5 hover:bg-white/15 text-gray-300 border border-white/10"
+                          title="Alternar entre Rascunho e Finalizado"
+                        >
+                          {isDraft ? 'Marcar Pronto' : 'Mover p/ Rascunho'}
+                        </button>
+                        <button
+                          onClick={e => handleDeleteSavedTemplate(template.id, e)}
+                          className="p-2 text-gray-500 hover:text-red-400 hover:bg-red-500/10 rounded-xl transition-colors"
+                          title="Excluir"
+                        >
+                          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                        </button>
+                      </div>
                     </div>
-                    <button 
-                      onClick={(e) => handleDeleteSavedTemplate(template.id, e)}
-                      className="p-3 text-gray-600 hover:text-red-500 hover:bg-red-500/10 rounded-2xl transition-all opacity-0 group-hover:opacity-100"
-                    >
-                      <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>
-                    </button>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
-            
-            <div className="p-6 bg-black/20 border-t border-white/10 text-center">
-              <p className="text-[9px] text-gray-500 uppercase font-black tracking-widest leading-loose">
-                Modelos salvos no IndexedDB de alta capacidade.
+          </div>
+        </div>
+      )}
+
+      {/* Modal Instruções de Uso (? Ajuda) */}
+      {isHelpOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setIsHelpOpen(false)} />
+          <div className="bg-[#0D2330] border border-white/15 w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-3xl p-6 md:p-8 relative z-10 space-y-6 shadow-2xl custom-scrollbar">
+            <div className="flex justify-between items-center">
+              <h2 className="text-xl font-extrabold text-white">Como usar o EASY MAILMKT</h2>
+              <button onClick={() => setIsHelpOpen(false)} className="p-2 hover:bg-white/10 rounded-full text-gray-400 hover:text-white">×</button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="bg-brand-bg p-5 rounded-2xl border border-white/10 space-y-2">
+                <h3 className="font-bold text-sm text-brand-green">Envio pelo Gmail / Pessoal</h3>
+                <p className="text-xs text-gray-300 leading-relaxed">
+                  Clique em <strong>Copiar Gmail</strong> no topo, abra seu e-mail em "Escrever" e dê <strong>Ctrl + V</strong> no corpo da mensagem.
+                </p>
+              </div>
+              <div className="bg-brand-bg p-5 rounded-2xl border border-white/10 space-y-2">
+                <h3 className="font-bold text-sm text-brand-blue">Mailchimp, Brevo, RD Station</h3>
+                <p className="text-xs text-gray-300 leading-relaxed">
+                  Clique em <strong>Baixar</strong> (ou <strong>HTML</strong>) e importe o código na sua plataforma de disparo em massa.
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-brand-bg p-5 rounded-2xl border border-white/10 space-y-2">
+              <h3 className="font-bold text-sm text-white">GIFs Animados & Artes Recortadas</h3>
+              <p className="text-xs text-gray-300 leading-relaxed">
+                Para movimentos dentro do e-mail (que funcionam no Gmail e Outlook), use arquivos <strong>.GIF</strong> ou cole a URL de um GIF hospedado. Para artes com recorte transparente feitas fora, suba em <strong>.PNG</strong> e marque a opção <em>"Arte recortada (sem bordas)"</em> no bloco.
+              </p>
+            </div>
+
+            <div className="bg-brand-bg p-5 rounded-2xl border border-white/10 space-y-2">
+              <h3 className="font-bold text-sm text-white">Tags de Personalização</h3>
+              <p className="text-xs text-gray-300 leading-relaxed">
+                Use <span className="font-mono text-brand-green">*|FNAME|*</span> no Mailchimp ou <span className="font-mono text-brand-green">{'{{ contact.FIRSTNAME }}'}</span> no Brevo diretamente dentro dos blocos de texto.
               </p>
             </div>
           </div>
         </div>
       )}
 
-      <div className={`transition-all duration-700 ease-in-out overflow-hidden ${showOnboarding ? 'max-h-[3000px] border-b border-white/5' : 'max-h-0 opacity-0'}`}>
-        <div className="max-w-7xl mx-auto p-4 md:p-12 space-y-16">
-          <div className="relative space-y-8">
-            <div className="flex justify-between items-start relative z-10">
-              <div className="space-y-2">
-                <h2 className="text-[11px] font-black uppercase tracking-[0.6em] text-white">Bem-vindo ao EASY MAILMKT</h2>
-                <h3 className="text-4xl md:text-6xl font-black uppercase tracking-tighter leading-none">
-                  A <span className="italic bg-gradient-to-r from-brand-green to-brand-blue bg-clip-text text-transparent">FERRAMENTA</span>
-                </h3>
-              </div>
-              <button onClick={() => setShowOnboarding(false)} className="bg-white/5 hover:bg-white/10 p-2.5 rounded-full text-gray-500 hover:text-white transition-all">
-                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
-              </button>
-            </div>
-            <div className="relative z-10 p-8 rounded-[40px] bg-white/5 border border-white/5 shadow-2xl backdrop-blur-xl">
-              <p className="text-lg md:text-xl text-gray-200 leading-relaxed font-medium">
-                O <span className="text-white font-bold">EASY MAILMKT</span> é o seu estúdio inteligente para criação de campanhas de alta conversão. Ele une o poder da Inteligência Artificial à precisão de um editor visual por blocos, permitindo que você gere conteúdos persuasivos e designs impecáveis em segundos. Nosso diferencial é a liberdade técnica: você cria e-mails com identidade visual preservada (logo, cores e fontes) e exporta um código HTML responsivo, otimizado para não cair na caixa de spam e totalmente clicável.
-              </p>
-            </div>
-            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[120%] h-[120%] bg-brand-green/5 blur-[100px] rounded-full pointer-events-none" />
-          </div>
-
-          <div className="space-y-8">
-            <h2 className="text-2xl font-black uppercase tracking-tight">INSTRUÇÕES DE <span className="italic text-brand-green">USO</span></h2>
-            
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-              <div className="bg-[#0D1F27] p-10 rounded-[32px] border border-white/5 space-y-6 hover:border-brand-green/20 transition-all">
-                <div className="flex items-center gap-4 text-brand-green">
-                  <div className="p-3 bg-brand-green/10 rounded-2xl">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94(1.94 0 0 1-2.06 0L2 7"/></svg>
-                  </div>
-                  <h3 className="font-black uppercase text-sm tracking-[0.2em]">ENVIO PELO E-MAIL PESSOAL</h3>
-                </div>
-                <div className="space-y-5 text-sm leading-relaxed text-gray-300">
-                  <p><span className="text-white font-black uppercase text-xs">Passo 1:</span> Clique em <span className="text-white font-bold">"Copiar Gmail"</span>. O design será copiado exatamente como está na tela.</p>
-                  <p><span className="text-white font-black uppercase text-xs">Passo 2:</span> No seu e-mail (Gmail ou Outlook), clique em "Escrever" e dê um simples <span className="text-brand-green font-bold uppercase">Ctrl + V</span> no corpo da mensagem.</p>
-                  <p className="text-[11px] text-gray-500 italic">Ideal para listas pequenas e prospecção direta B2B.</p>
-                </div>
-              </div>
-
-              <div className="bg-[#0D1F27] p-10 rounded-[32px] border border-white/5 space-y-6 hover:border-brand-blue/20 transition-all">
-                <div className="flex items-center gap-4 text-brand-blue">
-                  <div className="p-3 bg-brand-blue/10 rounded-2xl">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-                  </div>
-                  <h3 className="font-black uppercase text-sm tracking-[0.2em]">FERRAMENTA PROFISSIONAL</h3>
-                </div>
-                <div className="space-y-5 text-sm leading-relaxed text-gray-300">
-                  <p><span className="text-white font-black uppercase text-xs">Passo 1:</span> Clique em <span className="text-white font-bold">"Baixar"</span> para obter o arquivo .html otimizado.</p>
-                  <p><span className="text-white font-black uppercase text-xs">Passo 2:</span> Na sua plataforma favorita (Brevo, Mailchimp, RD), escolha a opção <span className="text-brand-blue font-bold uppercase">"Importar HTML"</span>.</p>
-                  <p className="text-[11px] text-gray-500 italic">Ideal para envios em massa com alta entregabilidade.</p>
-                </div>
-              </div>
-            </div>
-
-            {/* BLOCO DE TAGS DE PERSONALIZAÇÃO */}
-            <div className="bg-[#0D1F27] p-8 md:p-10 rounded-[32px] border border-white/5 space-y-8">
-              <div className="flex flex-col md:flex-row items-center gap-6">
-                <div className="w-16 h-16 bg-brand-green rounded-full flex items-center justify-center flex-shrink-0 shadow-lg shadow-brand-green/20">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#0A1E29" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                </div>
-                <div className="flex-1 text-center md:text-left">
-                  <h3 className="text-lg md:text-xl font-black uppercase tracking-tight text-white leading-tight">COMO USAR AS TAGS DE PERSONALIZAÇÃO ({"{{NOME}}"}), ETC.)?</h3>
-                </div>
-              </div>
-              
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-10 md:gap-20">
-                <div className="space-y-3">
-                  <h4 className="text-xs font-black uppercase tracking-widest text-white border-b border-white/10 pb-2">No Gmail:</h4>
-                  <p className="text-sm text-gray-400 leading-relaxed">
-                    O Gmail não troca o nome automaticamente ao colar. Você deve usar uma extensão como <span className="text-brand-blue font-bold">"Yet Another Mail Merge"</span> (YAMM) ou apagar a tag {"{{NOME}}"} e digitar o nome do cliente antes de enviar cada e-mail copiado.
-                  </p>
-                </div>
-                <div className="space-y-3">
-                  <h4 className="text-xs font-black uppercase tracking-widest text-white border-b border-white/10 pb-2">Em Ferramentas (Mailchimp/Brevo):</h4>
-                  <p className="text-sm text-gray-400 leading-relaxed">
-                    Elas trocam as tags automaticamente! Se você usa Mailchimp, troque o texto para <span className="font-mono text-brand-green">*|FNAME|*</span>. Se usa Brevo, use <span className="font-mono text-brand-green">{"{{ contact.FIRSTNAME }}"}</span>. Você pode editar essas tags diretamente nos blocos de texto ao lado.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
+      {/* Workspace principal: Editor à esquerda + Preview à direita */}
+      <main className="flex-grow grid grid-cols-1 lg:grid-cols-12 overflow-x-hidden">
+        <div className="lg:col-span-5 xl:col-span-4 p-4 md:p-5 overflow-y-auto custom-scrollbar border-b lg:border-b-0 lg:border-r border-white/10 lg:h-[calc(100vh-68px)]">
+          <Editor
+            state={state}
+            setState={setState}
+            onBlockFocus={scrollToBlock}
+            onDeleteBrand={handleDeleteBrand}
+            onCreateBrand={handleCreateBrand}
+            onSaveBrand={handleSaveBrand}
+            activeTab={editorTab}
+            onTabChange={setEditorTab}
+            selectedBlockId={selectedBlockId}
+            onSelectBlock={setSelectedBlockId}
+          />
         </div>
-      </div>
 
-      {!showOnboarding && (
-        <button 
-          onClick={() => setShowOnboarding(true)} 
-          className="mx-auto mt-6 text-[9px] font-black uppercase tracking-[0.5em] text-gray-500 hover:text-brand-green transition-all py-3 flex items-center gap-2 group"
-        >
-          <svg className="group-hover:-translate-y-0.5 transition-transform" xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"><path d="m18 15-6-6-6 6"/></svg>
-          Rever Instruções de Uso
-        </button>
-      )}
-
-      <main className="flex-grow grid grid-cols-1 lg:grid-cols-12 overflow-x-hidden lg:h-[calc(100vh-140px)]">
-        <div className="lg:col-span-5 xl:col-span-4 p-4 md:p-6 overflow-y-auto custom-scrollbar border-b lg:border-b-0 lg:border-r border-white/5">
-          <Editor state={state} setState={setState} onBlockFocus={scrollToBlock} />
-        </div>
-        <div className="lg:col-span-7 xl:col-span-8 bg-black/10 p-4 md:p-8 flex flex-col items-center overflow-y-auto relative min-h-[600px]">
-          <div className="w-full max-w-2xl flex flex-col h-full space-y-4">
-            
-            {/* Toolbar de Visualização */}
-            <div className="flex items-center justify-between bg-[#0D2531]/60 backdrop-blur-xl border border-white/10 p-2 rounded-2xl shadow-xl">
-              <div className="flex items-center gap-1.5 p-1 bg-black/20 rounded-xl">
-                <button 
-                  onClick={() => setPreviewDevice('desktop')} 
-                  className={`p-2 rounded-lg transition-all ${previewDevice === 'desktop' ? 'bg-brand-blue text-black shadow-lg shadow-brand-blue/20' : 'text-gray-500 hover:text-white'}`}
-                  title="Versão Computador"
+        <div className="lg:col-span-7 xl:col-span-8 bg-black/15 p-4 md:p-6 flex flex-col items-center overflow-hidden min-h-[640px] lg:h-[calc(100vh-68px)]">
+          <div className="w-full max-w-3xl flex flex-col flex-1 min-h-0 space-y-3">
+            {/* Barra do Documento Ativo + Controles de Preview */}
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0D2330] border border-white/10 px-3.5 py-2.5 rounded-2xl flex-shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <input
+                  type="text"
+                  value={state.activeTemplateName}
+                  onChange={e => setState(p => ({ ...p, activeTemplateName: e.target.value }))}
+                  className="bg-transparent border-b border-transparent focus:border-brand-green text-sm font-bold text-white outline-none min-w-[120px] max-w-[220px] truncate"
+                  title="Clique para renomear o rascunho atual"
+                />
+                <button
+                  onClick={() =>
+                    setState(p => ({
+                      ...p,
+                      activeTemplateStatus: p.activeTemplateStatus === 'ready' ? 'draft' : 'ready'
+                    }))
+                  }
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap ${
+                    state.activeTemplateStatus === 'ready'
+                      ? 'bg-brand-green/20 text-brand-green border border-brand-green/30'
+                      : 'bg-amber-400/15 text-amber-300 border border-amber-400/30'
+                  }`}
+                  title="Clique para alternar entre Rascunho e Finalizado"
                 >
-                  <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
-                </button>
-                <button 
-                  onClick={() => setPreviewDevice('mobile')} 
-                  className={`p-2 rounded-lg transition-all ${previewDevice === 'mobile' ? 'bg-brand-blue text-black shadow-lg shadow-brand-blue/20' : 'text-gray-500 hover:text-white'}`}
-                  title="Versão Celular"
-                >
-                  <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>
+                  {state.activeTemplateStatus === 'ready' ? 'Finalizado' : 'Rascunho'}
                 </button>
               </div>
 
-              <div className="flex items-center gap-3">
-                <span className="text-[9px] font-black uppercase text-gray-500 tracking-widest hidden sm:block">Preview Inteligente</span>
-                <div className="w-px h-6 bg-white/10 mx-1 hidden sm:block"></div>
-                <button 
-                  onClick={() => setState(prev => ({ ...prev, previewMode: prev.previewMode === 'light' ? 'dark' : 'light' }))} 
-                  className={`flex items-center gap-2 px-3 py-2 rounded-xl transition-all border font-black uppercase text-[9px] ${state.previewMode === 'dark' ? 'bg-white text-black border-white' : 'bg-transparent text-white border-white/20 hover:border-white/40'}`}
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1 p-1 bg-brand-bg rounded-xl border border-white/10">
+                  <button
+                    onClick={() => setPreviewDevice('desktop')}
+                    className={`p-1.5 rounded-lg transition-colors ${previewDevice === 'desktop' ? 'bg-brand-blue text-black' : 'text-gray-400 hover:text-white'}`}
+                    title="Versão Computador"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
+                  </button>
+                  <button
+                    onClick={() => setPreviewDevice('mobile')}
+                    className={`p-1.5 rounded-lg transition-colors ${previewDevice === 'mobile' ? 'bg-brand-blue text-black' : 'text-gray-400 hover:text-white'}`}
+                    title="Versão Celular"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>
+                  </button>
+                </div>
+
+                <button
+                  onClick={() => setState(prev => ({ ...prev, previewMode: prev.previewMode === 'light' ? 'dark' : 'light' }))}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl transition-colors border font-bold text-xs whitespace-nowrap ${
+                    state.previewMode === 'dark' ? 'bg-white text-black border-white' : 'bg-transparent text-white border-white/20 hover:border-white/40'
+                  }`}
                 >
-                  {state.previewMode === 'dark' ? (
-                    <><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg> Ver Light</>
-                  ) : (
-                    <><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg> Ver Dark</>
-                  )}
+                  {state.previewMode === 'dark' ? 'Light' : 'Dark'}
                 </button>
               </div>
             </div>
 
-            {/* Container do Iframe com largura dinâmica */}
-            <div className={`mx-auto flex-grow transition-all duration-500 ease-in-out h-[600px] lg:h-full rounded-3xl border border-white/5 overflow-hidden shadow-2xl bg-white relative ${previewDevice === 'mobile' ? 'max-w-[375px]' : 'w-full'}`}>
-              <iframe 
-                ref={iframeRef} 
-                title="Preview" 
-                srcDoc={generateEmailHtml(state)} 
-                className={`w-full h-full border-none transition-all duration-700 ${state.previewMode === 'dark' ? 'invert hue-rotate-180' : ''}`} 
+            {/* Iframe Preview */}
+            <div className={`mx-auto flex-1 min-h-[420px] lg:min-h-0 transition-all duration-300 rounded-2xl border border-white/10 overflow-hidden shadow-2xl bg-white relative ${previewDevice === 'mobile' ? 'max-w-[375px] w-full' : 'w-full'}`}>
+              <iframe
+                ref={iframeRef}
+                title="Preview do E-mail"
+                srcDoc={previewShellRef.current}
+                onLoad={pushPreviewUpdate}
+                className={`w-full h-full border-none transition-all duration-300 ${state.previewMode === 'dark' ? 'invert hue-rotate-180' : ''}`}
               />
+            </div>
+
+            {/* Barra Inferior de Ações do Bloco Selecionado */}
+            <div className="flex-shrink-0 bg-[#0D2330] border border-white/10 px-3.5 py-2.5 rounded-2xl flex flex-wrap items-center justify-between gap-2">
+              {selectedBlock ? (
+                <>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-2 h-2 rounded-full bg-brand-green flex-shrink-0" />
+                    <span className="text-xs font-bold text-white truncate">
+                      Bloco {selectedBlockIndex + 1} de {state.blocks.length} · <span className="text-brand-green">{BLOCK_LABELS[selectedBlock.type] || selectedBlock.type}</span>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectedBlockMove('up')}
+                      disabled={selectedBlockIndex <= 0}
+                      className="px-3 py-1.5 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 text-white disabled:opacity-30 transition-colors"
+                    >
+                      ↑ Subir
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectedBlockMove('down')}
+                      disabled={selectedBlockIndex >= state.blocks.length - 1}
+                      className="px-3 py-1.5 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 text-white disabled:opacity-30 transition-colors"
+                    >
+                      ↓ Descer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSelectedBlockDuplicate}
+                      className="px-3 py-1.5 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 text-white transition-colors"
+                    >
+                      Duplicar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSelectedBlockDelete}
+                      className="px-3 py-1.5 rounded-xl text-xs font-bold bg-red-500/20 hover:bg-red-500/35 text-red-200 border border-red-500/35 transition-colors"
+                    >
+                      Excluir Bloco
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <p className="text-xs text-gray-400">
+                  Clique em qualquer bloco no preview acima para mover para cima/baixo, duplicar ou excluir.
+                </p>
+              )}
             </div>
           </div>
         </div>
       </main>
+
       <Footer />
-      
+
       <style>{`
-        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+        .custom-scrollbar::-webkit-scrollbar { width: 5px; height: 5px; }
         .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
-        .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.1); border-radius: 10px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 10px; }
       `}</style>
     </div>
   );

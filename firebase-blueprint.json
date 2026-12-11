@@ -1,0 +1,52 @@
+{
+  "entities": {
+    "Brand": {
+      "title": "Brand",
+      "description": "Pasta de cliente com identidade visual (logo, banner, cores, fontes e redes sociais).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "slogan": { "type": "string", "maxLength": 200 },
+        "logoUrl": { "type": "string", "maxLength": 700000 },
+        "headerType": { "type": "string", "enum": ["logo", "banner"] },
+        "bannerUrl": { "type": "string", "maxLength": 700000 },
+        "primaryColor": { "type": "string", "maxLength": 32 },
+        "secondaryColor": { "type": "string", "maxLength": 32 },
+        "fontFamily": { "type": "string", "maxLength": 80 },
+        "customFont": { "type": "string", "maxLength": 160 },
+        "social": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "headerType", "primaryColor", "secondaryColor", "fontFamily", "createdAt", "updatedAt"]
+    },
+    "Template": {
+      "title": "Template",
+      "description": "Modelo ou rascunho de email marketing vinculado a uma pasta de cliente.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["draft", "ready"] },
+        "subject": { "type": "string", "maxLength": 240 },
+        "templateBgColor": { "type": "string", "maxLength": 32 },
+        "blocks": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "clientId", "status", "subject", "templateBgColor", "blocks", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/brands/{brandId}": {
+      "schema": { "$ref": "#/entities/Brand" },
+      "description": "Pastas de clientes e configurações de marca."
+    },
+    "/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/Template" },
+      "description": "Rascunhos e modelos finalizados de email marketing."
+    }
+  }
+}

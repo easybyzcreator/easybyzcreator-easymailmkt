@@ -1,0 +1,47 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Bloqueio padrão global
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    // Teste de conexão inicial
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // Pastas de Clientes / Marcas
+    match /brands/{brandId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() &&
+        isValidId(brandId) &&
+        request.resource.data.name is string &&
+        request.resource.data.name.size() >= 1 &&
+        request.resource.data.name.size() <= 120;
+      allow delete: if isSignedIn() && isValidId(brandId);
+    }
+
+    // Modelos e Rascunhos de E-mail
+    match /templates/{templateId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() &&
+        isValidId(templateId) &&
+        request.resource.data.name is string &&
+        request.resource.data.name.size() >= 1 &&
+        request.resource.data.name.size() <= 160 &&
+        request.resource.data.blocks is list &&
+        request.resource.data.blocks.size() <= 50;
+      allow delete: if isSignedIn() && isValidId(templateId);
+    }
+  }
+}

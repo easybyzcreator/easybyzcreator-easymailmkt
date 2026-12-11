@@ -1,10 +1,12 @@
-
 <!DOCTYPE html>
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>EASY MAILMKT</title>
+    <title>EASY MAILMKT — Studio de E-mail Marketing</title>
+    <meta name="description" content="Crie modelos de email marketing profissionais com blocos visuais, GIFs e cards coloridos, organize por clientes e baixe o HTML pronto para envio." />
+    <meta property="og:title" content="EASY MAILMKT" />
+    <meta property="og:description" content="Crie modelos de email marketing profissionais, organize por pastas de clientes e exporte HTML pronto." />
     <link rel="manifest" href="/manifest.json" />
     <link rel="apple-touch-icon" href="https://i.ibb.co/gLmX13qF/patitour-2026-01-28-T100659-889.png" />
     <link rel="icon" type="image/png" href="https://i.ibb.co/gLmX13qF/patitour-2026-01-28-T100659-889.png" />
@@ -16,6 +18,10 @@
       tailwind.config = {
         theme: {
           extend: {
+            fontFamily: {
+              sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+              mono: ['"JetBrains Mono"', 'monospace'],
+            },
             colors: {
               brand: {
                 green: '#00E6A8',
@@ -29,24 +35,25 @@
       };
     </script>
     <style>
-      @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+      @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
       body {
-        font-family: 'Inter', sans-serif;
+        font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
         background-color: #0A1E29;
         color: #FFFFFF;
+      }
+      .tabular-nums {
+        font-variant-numeric: tabular-nums;
       }
     </style>
   <script type="importmap">
 {
   "imports": {
-    "@google/genai": "https://esm.sh/@google/genai@^1.38.0",
     "react/": "https://esm.sh/react@^19.2.4/",
     "react": "https://esm.sh/react@^19.2.4",
     "react-dom/": "https://esm.sh/react-dom@^19.2.4/"
   }
 }
 </script>
-<link rel="stylesheet" href="/index.css">
 </head>
   <body>
     <div id="root"></div>

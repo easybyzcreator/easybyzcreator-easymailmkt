@@ -8,15 +8,15 @@ const Footer: React.FC = () => {
         Desenvolvido por
       </span>
       <a
-        href="https://easybyzcreatorpersonalapps.vercel.app/"
+        href="https://www.easybyzcreator.com"
         target="_blank"
         rel="noopener noreferrer"
         className="active:scale-95 transition-transform duration-200"
       >
         <img
-          src="https://i.ibb.co/G4qbjS3f/patitour-2026-01-27-T123931-917.png"
+          src="https://raw.githubusercontent.com/easybyzcreator/imagens/51484184e88200f6a6c17ba6fe2b1e5df24f25ba/logo%20easy%20byz%20-%20fundo%20transparente.png"
           alt="EASY BYZ CREATOR"
-          className="w-28 grayscale opacity-40 hover:grayscale-0 hover:opacity-100 transition-all duration-700 ease-in-out cursor-pointer"
+          className="w-28 opacity-75 hover:opacity-100 transition-opacity duration-300 cursor-pointer"
         />
       </a>
     </footer>

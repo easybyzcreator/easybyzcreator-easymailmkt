@@ -1,12 +1,31 @@
+export type BlockType =
+  | 'text'
+  | 'image'
+  | 'button'
+  | 'list'
+  | 'quote'
+  | 'imageText'
+  | 'card'
+  | 'cardsGrid';
 
-export type BlockType = 'text' | 'image' | 'button' | 'list' | 'quote' | 'imageText';
+export type TemplateStatus = 'draft' | 'ready';
+
+export interface GridCardItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  imageUrl?: string;
+  bgColor: string;
+  textColor: string;
+  linkUrl?: string;
+}
 
 export interface EmailBlock {
   id: string;
   type: BlockType;
   title?: string;
   content?: string;
-  url?: string; 
+  url?: string;
   altText?: string;
   caption?: string;
   paddingTop?: number;
@@ -14,16 +33,37 @@ export interface EmailBlock {
   buttonText?: string;
   fontSize?: string;
   fontColor?: string;
+  fontFamily?: string;
   textAlign?: 'left' | 'center' | 'right';
   items?: string[];
-  imagePosition?: 'left' | 'right';
+  imagePosition?: 'left' | 'right' | 'top' | 'bottom';
   aspectRatio?: '1:1' | '16:9' | '4:3';
+  // Card colorido, destaque, selo, recorte PNG/GIF e grade
+  bgColor?: string;
+  borderColor?: string;
+  borderStyle?: 'none' | 'solid' | 'dashed';
+  borderRadius?: number;
+  badgeText?: string;
+  badgeBgColor?: string;
+  badgeTextColor?: string;
+  highlightText?: string;
+  ctaText?: string;
+  ctaUrl?: string;
+  ctaBgColor?: string;
+  ctaTextColor?: string;
+  imageCutout?: boolean;
+  gridColumns?: 2 | 3;
+  gridItems?: GridCardItem[];
 }
 
 export interface SocialLinks {
   instagram: string;
   facebook: string;
   tiktok: string;
+  whatsapp?: string;
+  youtube?: string;
+  linkedin?: string;
+  spotify?: string;
   website: string;
 }
 
@@ -32,18 +72,24 @@ export interface BrandSettings {
   name: string;
   slogan?: string;
   logoUrl: string;
-  headerType: 'logo' | 'banner';
+  logoWidth?: number;
+  headerType: 'logo' | 'banner' | 'bannerGif';
   bannerUrl?: string;
+  bannerGifUrl?: string;
   primaryColor: string;
   secondaryColor: string;
   fontFamily: string;
   customFont: string;
+  social?: SocialLinks;
 }
 
 export interface SavedTemplate {
   id: string;
   name: string;
+  clientId: string;
+  status: TemplateStatus;
   createdAt: number;
+  updatedAt: number;
   subject: string;
   blocks: EmailBlock[];
   templateBgColor: string;
@@ -51,11 +97,14 @@ export interface SavedTemplate {
 
 export interface AppState {
   activeBrandId: string;
+  activeTemplateId: string | null;
+  activeTemplateName: string;
+  activeTemplateStatus: TemplateStatus;
   brands: BrandSettings[];
   blocks: EmailBlock[];
   social: SocialLinks;
   subject: string;
   previewMode: 'light' | 'dark';
   templateBgColor: string;
-  savedTemplates: SavedTemplate[]; // Galeria de modelos
+  savedTemplates: SavedTemplate[];
 }
