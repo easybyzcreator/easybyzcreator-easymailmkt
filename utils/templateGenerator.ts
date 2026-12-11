@@ -106,15 +106,15 @@ export const generateEmailHtml = (state: AppState): string => {
             : `width: 100%; max-width: 260px; height: auto; border-radius: ${imgRadius}; display: block; margin: 0 auto; object-fit: cover; border: 0;`;
 
           const imgInner = block.url
-            ? `<img src="${block.url}" width="260" alt="${block.altText || ''}" style="${imgStyle}">`
+            ? `<img src="${block.url}" width="260" alt="${block.altText || ''}" class="${maxH > 0 ? 'cropped-img' : ''}" style="${imgStyle}">`
             : `<div style="width: 100%; max-width: 260px; height: ${maxH > 0 ? maxH : 160}px; background: #eeeeee; border: 2px dashed #cccccc; border-radius: 10px; margin: 0 auto; display: flex; align-items: center; justify-content: center; color: #999999; font-size: 10px; font-family: sans-serif;">IMAGEM / GIF</div>`;
 
           const imgHtml = maxH > 0 && block.url
-            ? `<div style="width: 100%; max-width: 260px; max-height: ${maxH}px; overflow: hidden; border-radius: ${imgRadius}; margin: 0 auto;">${imgInner}</div>`
-            : imgInner;
+            ? `<div class="image-text-media" style="width: 100%; max-width: 260px; max-height: ${maxH}px; overflow: hidden; border-radius: ${imgRadius}; margin: 0 auto;">${imgInner}</div>`
+            : `<div class="image-text-media">${imgInner}</div>`;
 
           const textHtml = `
-            <div style="padding: 10px 15px; text-align: ${textAlign}; box-sizing: border-box; font-family: ${blockFont};">
+            <div class="image-text-copy" style="padding: 10px 15px; text-align: ${textAlign}; box-sizing: border-box; font-family: ${blockFont};">
               ${block.title ? `<h3 style="font-family: ${blockFont}; color: ${titleColor}; margin: 0 0 8px 0; font-size: ${titleSize}px; text-align: ${textAlign}; font-weight: bold; line-height: 1.25;">${block.title}</h3>` : ''}
               <p style="${blockStyle} white-space: pre-wrap;">${block.content || ''}</p>
             </div>
@@ -190,10 +190,10 @@ export const generateEmailHtml = (state: AppState): string => {
             innerCardHtml = `
               <table border="0" cellpadding="0" cellspacing="0" width="100%" dir="${isLeft ? 'ltr' : 'rtl'}" style="border-collapse: collapse;">
                 <tr>
-                  <td width="42%" valign="middle" align="center" class="column" style="width: 42%; padding: 6px;">
+                  <td width="42%" valign="middle" align="center" class="column card-side-media" style="width: 42%; padding: 6px;">
                     <div dir="ltr">${cardImgHtml}</div>
                   </td>
-                  <td width="58%" valign="middle" class="column" style="width: 58%; padding: 8px 12px;">
+                  <td width="58%" valign="middle" class="column card-side-copy" style="width: 58%; padding: 8px 12px;">
                     <div dir="ltr">
                       ${badgeHtml}
                       ${highlightHtml}
@@ -221,7 +221,7 @@ export const generateEmailHtml = (state: AppState): string => {
             <div id="block-${block.id}" style="padding: ${pTop}px 0 ${pBottom}px 0;">
               <table border="0" cellpadding="0" cellspacing="0" width="100%" style="border-collapse: separate; width: 100%;">
                 <tr>
-                  <td class="card-box" style="background-color: ${cardBg}; border: ${borderCss}; border-radius: ${radius}px; padding: 26px 24px; font-family: ${blockFont};">
+                  <td style="background-color: ${cardBg}; border: ${borderCss}; border-radius: ${radius}px; padding: 26px 24px; font-family: ${blockFont};">
                     ${innerCardHtml}
                   </td>
                 </tr>
@@ -308,16 +308,26 @@ export const generateEmailHtml = (state: AppState): string => {
     if (activeLinks.length === 0) return '';
 
     return `
-      <div style="padding: 26px 0; border-top: 1px solid rgba(0,0,0,0.06); margin-top: 26px; text-align: center;">
-        <div style="text-align: center; font-size: 0; line-height: 0;">
-          ${activeLinks.map(link => `
-            <a href="${formatSocialHref(link.id, link.url)}" target="_blank" style="text-decoration: none; display: inline-block; margin: 5px; vertical-align: middle;">
-              <span style="background-color: ${brand.primaryColor}; border-radius: 12px; width: 42px; height: 42px; display: inline-block; text-align: center; line-height: 42px;">
-                <img src="${link.icon}" width="22" height="22" alt="${link.id}" style="display: inline-block; vertical-align: middle; border: 0;">
-              </span>
-            </a>
-          `).join('')}
-        </div>
+      <div style="padding: 30px 0; border-top: 1px solid rgba(0,0,0,0.05); margin-top: 30px; text-align: center;">
+        <table border="0" cellpadding="0" cellspacing="0" style="margin: 0 auto;">
+          <tr>
+            ${activeLinks.map(link => `
+              <td style="padding: 0 6px;">
+                <a href="${formatSocialHref(link.id, link.url)}" target="_blank" style="text-decoration: none; display: block;">
+                  <div style="background-color: ${brand.primaryColor}; border-radius: 12px; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center;">
+                    <table border="0" cellpadding="0" cellspacing="0" width="100%">
+                      <tr>
+                        <td align="center" style="padding: 10px;">
+                          <img src="${link.icon}" width="24" height="24" alt="${link.id}" style="display: block; border: 0;">
+                        </td>
+                      </tr>
+                    </table>
+                  </div>
+                </a>
+              </td>
+            `).join('')}
+          </tr>
+        </table>
       </div>
     `;
   };
@@ -335,8 +345,8 @@ export const generateEmailHtml = (state: AppState): string => {
   const brandFontStack = formatFont(activeFont);
 
   const emailCss = `
-    body { margin: 0; padding: 0; font-family: ${brandFontStack}; background-color: ${templateBgColor} !important; -webkit-text-size-adjust: 100%; }
-    .container { width: 100%; max-width: 600px; margin: 0 auto; background-color: ${templateBgColor}; border-radius: 8px; overflow: hidden; overflow-wrap: break-word; word-wrap: break-word; }
+    body { margin: 0; padding: 0; font-family: ${brandFontStack}; background-color: ${templateBgColor} !important; }
+    .container { width: 100%; max-width: 600px; margin: 0 auto; background-color: ${templateBgColor}; border-radius: 8px; overflow: hidden; }
     .header { padding: ${isBanner ? (isBannerRounded ? '20px 32px 6px 32px' : '0') : '40px 30px'}; text-align: center; }
     .header-content { padding: 40px 30px; }
     .logo { width: ${logoW}px; max-width: 100%; height: auto; margin-bottom: 12px; display: inline-block; }
@@ -353,28 +363,39 @@ export const generateEmailHtml = (state: AppState): string => {
     .footer { padding: 36px 30px; font-size: 12px; color: #999999; text-align: center; background-color: rgba(0,0,0,0.01); line-height: 1.6; }
 
     @media only screen and (max-width: 520px) {
-      .email-outer-td { padding: 8px 4px !important; }
-      .container { width: 100% !important; max-width: 100% !important; margin: 0 !important; border-radius: 0 !important; }
-      .header-content { padding: 24px 16px !important; }
-      .header-banner-rounded { padding: 12px 14px 4px 14px !important; }
+      .container { width: 100% !important; margin: 0 !important; border-radius: 0 !important; }
+      .header-banner-rounded { padding: 14px 16px 4px 16px !important; }
       .content { padding: 16px !important; }
-      .footer { padding: 24px 16px !important; }
-      .card-box { padding: 20px 16px !important; }
-      .card-highlight { font-size: 26px !important; }
-      .btn-cta { max-width: 100% !important; box-sizing: border-box !important; word-break: break-word !important; }
       .column {
         width: 100% !important;
         display: block !important;
         max-width: 100% !important;
         box-sizing: border-box !important;
-        padding-left: 0 !important;
-        padding-right: 0 !important;
-      }
-      .column + .column {
-        margin-top: 12px !important;
       }
       .column img {
         max-width: 100% !important;
+        height: auto !important;
+      }
+      .image-text-media {
+        max-width: 100% !important;
+        margin: 0 auto 12px auto !important;
+      }
+      .image-text-media img {
+        width: 100% !important;
+        max-width: 100% !important;
+      }
+      .image-text-media img.cropped-img {
+        height: auto !important;
+        object-fit: cover !important;
+      }
+      .image-text-copy {
+        padding: 4px 0 0 0 !important;
+      }
+      .card-side-media {
+        padding: 0 0 12px 0 !important;
+      }
+      .card-side-copy {
+        padding: 0 !important;
       }
     }
   `;
@@ -382,7 +403,7 @@ export const generateEmailHtml = (state: AppState): string => {
   const emailBody = `
   <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: ${templateBgColor};">
     <tr>
-      <td align="center" class="email-outer-td" style="padding: 32px 0;">
+      <td align="center" style="padding: 32px 0;">
         <div class="container">
           <div class="header ${isBanner && isBannerRounded ? 'header-banner-rounded' : ''}">
             ${isBanner && activeBannerUrl ?

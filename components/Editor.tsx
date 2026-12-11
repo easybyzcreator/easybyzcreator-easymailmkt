@@ -411,7 +411,7 @@ const Editor: React.FC<EditorProps> = ({
   };
 
   return (
-    <div className="space-y-5 bg-[#0D2330] p-3.5 sm:p-5 rounded-2xl border border-white/10">
+    <div className="space-y-6 bg-[#0D2330] p-5 rounded-2xl border border-white/10">
       {/* Abas simplificadas do Editor */}
       <div className="grid grid-cols-2 gap-1.5 p-1 bg-black/30 rounded-xl border border-white/5">
         <button
@@ -612,7 +612,7 @@ const Editor: React.FC<EditorProps> = ({
                         <p className="text-[11px] text-gray-400 bg-white/[0.04] px-2.5 py-1.5 rounded-lg">
                           Caixa destacada com cor de fundo, selo no topo, número grande, GIF/arte recortada e botão.
                         </p>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div className="grid grid-cols-2 gap-2.5">
                           <div>
                             <label className="text-[11px] text-gray-400 block mb-1">Fundo do Card</label>
                             <div className="flex items-center gap-1.5 bg-brand-bg px-2 py-1 rounded-lg border border-white/10">
@@ -629,7 +629,7 @@ const Editor: React.FC<EditorProps> = ({
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                        <div className="grid grid-cols-3 gap-2">
                           <div>
                             <label className="text-[11px] text-gray-400 block mb-1">Borda</label>
                             <select
@@ -1144,7 +1144,7 @@ const Editor: React.FC<EditorProps> = ({
                           block.type === 'image' ? '#777777' : '#333333';
 
                         return (
-                          <div className={`grid ${hasTitle ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'} gap-2`}>
+                          <div className={`grid ${hasTitle ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
                             {hasTitle && (
                               <div className="bg-brand-bg/70 border border-white/10 rounded-lg px-2 py-1.5 space-y-1">
                                 <div className="flex items-center justify-between">
@@ -1618,7 +1618,7 @@ const Editor: React.FC<EditorProps> = ({
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label className="text-xs text-gray-400 block">Cor Primária</label>
                 <div className="flex gap-2 items-center bg-brand-bg px-2 py-1.5 rounded-lg border border-white/10">
@@ -1660,9 +1660,9 @@ const Editor: React.FC<EditorProps> = ({
           </div>
 
           {/* Redes Sociais vinculadas ao cliente */}
-          <div className="space-y-3 p-3.5 sm:p-4 bg-black/25 rounded-xl border border-white/10">
+          <div className="space-y-3 p-4 bg-black/25 rounded-xl border border-white/10">
             <h3 className="text-xs font-bold text-brand-blue">Redes Sociais do Cliente</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label className="text-[11px] text-gray-400">Instagram</label>
                 <input type="text" value={state.social.instagram} onChange={e => updateBrandSocial('instagram', e.target.value)} placeholder="Link ou @user" className="w-full bg-brand-bg border border-white/10 px-2.5 py-2 rounded-lg text-xs outline-none focus:border-brand-blue" />

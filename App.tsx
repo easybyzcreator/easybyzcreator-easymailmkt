@@ -83,7 +83,6 @@ const App: React.FC = () => {
   const [gallerySearch, setGallerySearch] = useState('');
 
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
-  const [mobilePane, setMobilePane] = useState<'editor' | 'preview'>('editor');
   const [editorTab, setEditorTab] = useState<'blocks' | 'brand'>('blocks');
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const previewShellRef = useRef<string | null>(null);
@@ -1428,37 +1427,9 @@ const App: React.FC = () => {
         </div>
       )}
 
-      {/* Alternador Mobile rápido: Editor vs Preview */}
-      <div className="lg:hidden sticky top-0 z-40 bg-brand-bg/95 backdrop-blur-md border-b border-white/10 px-3 py-2">
-        <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#0D2330] rounded-xl border border-white/10">
-          <button
-            type="button"
-            onClick={() => setMobilePane('editor')}
-            className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors ${
-              mobilePane === 'editor' ? 'bg-brand-green text-black' : 'text-gray-300 hover:text-white'
-            }`}
-          >
-            Editar ({state.blocks.length} blocos)
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMobilePane('preview');
-              setPreviewDevice('mobile');
-              setTimeout(() => pushPreviewUpdate(), 60);
-            }}
-            className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors ${
-              mobilePane === 'preview' ? 'bg-brand-blue text-black' : 'text-gray-300 hover:text-white'
-            }`}
-          >
-            Visualizar Preview
-          </button>
-        </div>
-      </div>
-
       {/* Workspace principal: Editor à esquerda + Preview à direita */}
       <main className="flex-grow grid grid-cols-1 lg:grid-cols-12 overflow-x-hidden">
-        <div className={`${mobilePane === 'editor' ? 'block' : 'hidden'} lg:block lg:col-span-5 xl:col-span-4 p-3 sm:p-4 md:p-5 overflow-y-auto custom-scrollbar lg:border-r border-white/10 lg:h-[calc(100vh-68px)]`}>
+        <div className="lg:col-span-5 xl:col-span-4 p-4 md:p-5 overflow-y-auto custom-scrollbar border-b lg:border-b-0 lg:border-r border-white/10 lg:h-[calc(100vh-68px)]">
           <Editor
             state={state}
             setState={setState}
@@ -1473,16 +1444,16 @@ const App: React.FC = () => {
           />
         </div>
 
-        <div className={`${mobilePane === 'preview' ? 'flex' : 'hidden'} lg:flex lg:col-span-7 xl:col-span-8 bg-black/15 p-3 sm:p-4 md:p-6 flex-col items-center overflow-hidden min-h-[72vh] lg:min-h-0 lg:h-[calc(100vh-68px)]`}>
+        <div className="lg:col-span-7 xl:col-span-8 bg-black/15 p-4 md:p-6 flex flex-col items-center overflow-hidden min-h-[640px] lg:h-[calc(100vh-68px)]">
           <div className="w-full max-w-3xl flex flex-col flex-1 min-h-0 space-y-3">
             {/* Barra do Documento Ativo + Controles de Preview */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 bg-[#0D2330] border border-white/10 px-3 py-2.5 rounded-2xl flex-shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 bg-[#0D2330] border border-white/10 px-3.5 py-2.5 rounded-2xl flex-shrink-0">
               <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
                 <input
                   type="text"
                   value={state.activeTemplateName}
                   onChange={e => setState(p => ({ ...p, activeTemplateName: e.target.value }))}
-                  className="bg-black/20 border border-white/10 focus:border-brand-green rounded-lg px-2.5 py-1 text-xs sm:text-sm font-bold text-white outline-none w-full sm:w-auto sm:min-w-[140px] sm:max-w-[220px] truncate"
+                  className="bg-black/20 border border-white/10 focus:border-brand-green rounded-lg px-2.5 py-1 text-sm font-bold text-white outline-none min-w-[130px] max-w-[220px] truncate"
                   title="Clique para editar o nome do arquivo atual"
                 />
                 <div className="flex bg-brand-bg p-0.5 rounded-lg border border-white/10 flex-shrink-0">
@@ -1510,13 +1481,13 @@ const App: React.FC = () => {
                   </button>
                 </div>
                 {autoSaveStatus !== 'idle' && (
-                  <span className="text-[11px] text-gray-400 whitespace-nowrap">
-                    {autoSaveStatus === 'saving' ? 'Salvando...' : 'Salvo auto'}
+                  <span className="text-[11px] text-gray-400 hidden sm:inline whitespace-nowrap">
+                    {autoSaveStatus === 'saving' ? 'Salvando...' : 'Salvo automaticamente'}
                   </span>
                 )}
               </div>
 
-              <div className="flex items-center gap-2 ml-auto">
+              <div className="flex items-center gap-2">
                 <div className="flex items-center gap-1 p-1 bg-brand-bg rounded-xl border border-white/10">
                   <button
                     onClick={() => setPreviewDevice('desktop')}
@@ -1546,13 +1517,13 @@ const App: React.FC = () => {
             </div>
 
             {/* Iframe Preview */}
-            <div className={`mx-auto flex-1 min-h-[58vh] lg:min-h-0 transition-all duration-300 rounded-2xl border border-white/10 overflow-hidden shadow-2xl bg-white relative ${previewDevice === 'mobile' ? 'max-w-[375px] w-full' : 'w-full'}`}>
+            <div className={`mx-auto flex-1 min-h-[420px] lg:min-h-0 transition-all duration-300 rounded-2xl border border-white/10 overflow-hidden shadow-2xl bg-white relative ${previewDevice === 'mobile' ? 'max-w-[375px] w-full' : 'w-full'}`}>
               <iframe
                 ref={iframeRef}
                 title="Preview do E-mail"
                 srcDoc={previewShellRef.current}
                 onLoad={pushPreviewUpdate}
-                className={`w-full h-full min-h-[58vh] lg:min-h-0 border-none transition-all duration-300 ${state.previewMode === 'dark' ? 'invert hue-rotate-180' : ''}`}
+                className={`w-full h-full border-none transition-all duration-300 ${state.previewMode === 'dark' ? 'invert hue-rotate-180' : ''}`}
               />
             </div>
 
@@ -1567,20 +1538,6 @@ const App: React.FC = () => {
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditorTab('blocks');
-                        setMobilePane('editor');
-                        setTimeout(() => {
-                          const el = document.getElementById(`editor-block-${selectedBlock.id}`);
-                          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                        }, 60);
-                      }}
-                      className="lg:hidden px-3 py-1.5 rounded-xl text-xs font-bold bg-brand-green text-black hover:bg-white transition-colors"
-                    >
-                      Editar
-                    </button>
                     <button
                       type="button"
                       onClick={() => handleSelectedBlockMove('up')}
